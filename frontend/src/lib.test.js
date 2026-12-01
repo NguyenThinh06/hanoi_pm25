@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { BINS, NO_DATA, binLabel, colorFor, dayNum, fmtDate, nearestDate, yearWindow } from './lib.js'
+import {
+  BINS, DIFFERENCE_BANDS, NO_DATA, binLabel, colorFor, commonDates, compareGrids, comparisonPair,
+  dayNum, differenceColor, fmtDate, fmtDifference, nearestDate, yearWindow,
+} from './lib.js'
 
 test('thang màu: biên thuộc bin trên, thiếu dữ liệu không thành 0', () => {
   assert.equal(colorFor(0), BINS[0].color)
@@ -15,6 +18,33 @@ test('nhãn chú giải', () => {
   assert.equal(binLabel(0), '< 15')
   assert.equal(binLabel(2), '25–37.5')
   assert.equal(binLabel(BINS.length - 1), '≥ 150')
+})
+
+test('chênh lệch dùng cặp cùng phiên bản và ngày chung', () => {
+  const b1 = { model_id: 'Baseline_1_OpenAQ_Meteo:v1', model_version: 'v1' }
+  const b2 = { model_id: 'Baseline_2_OpenAQ_Meteo_Sat:v1', model_version: 'v1' }
+  const newer = { model_id: 'Baseline_2_OpenAQ_Meteo_Sat:v2', model_version: 'v2', is_default: true }
+  assert.deepEqual(comparisonPair([newer, b1, b2], 'v2'), { baseline1: b1, baseline2: b2 })
+  assert.equal(comparisonPair([newer, b1], 'v2'), null)
+  assert.deepEqual(commonDates(['2024-01-01', '2024-01-02'], ['2024-01-02', '2024-01-03']), ['2024-01-02'])
+})
+
+test('chênh lệch tính B2 − B1 và giữ nguyên ô thiếu dữ liệu', () => {
+  const b1 = new Map([['a', 0], ['b', 5], ['c', 5], ['d', null], ['f', 3]])
+  const b2 = new Map([['a', 2], ['b', 5], ['c', 2], ['d', 3], ['e', 2]])
+  assert.deepEqual([...compareGrids(b1, b2)], [['a', 2], ['b', 0], ['c', -3]])
+  assert.equal(differenceColor(0), DIFFERENCE_BANDS[3].color)
+  assert.equal(differenceColor(-1), differenceColor(1))
+  assert.equal(differenceColor(-5), DIFFERENCE_BANDS[2].color)
+  assert.equal(differenceColor(5), DIFFERENCE_BANDS[4].color)
+  assert.equal(differenceColor(-10), DIFFERENCE_BANDS[1].color)
+  assert.equal(differenceColor(10), DIFFERENCE_BANDS[5].color)
+  assert.equal(differenceColor(-11), DIFFERENCE_BANDS[0].color)
+  assert.equal(differenceColor(11), DIFFERENCE_BANDS[6].color)
+  assert.equal(differenceColor(undefined), NO_DATA)
+  assert.equal(fmtDifference(-0.001), fmtDifference(0))
+  assert.ok(fmtDifference(2).startsWith('+'))
+  assert.ok(fmtDifference(-2).startsWith('−'))
 })
 
 test('ngày không lệch múi giờ', () => {

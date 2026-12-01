@@ -1,6 +1,6 @@
 # Chạy lại EDA
 
-Hai notebook chạy với **Python 3.13**. Tạo môi trường riêng và cài các phiên bản đã kiểm thử từ thư mục gốc repo.
+Các notebook chạy với **Python 3.13**. Tạo môi trường riêng và cài các phiên bản đã kiểm thử từ thư mục gốc repo.
 
 ```bash
 python3.13 -m venv .venv-eda
@@ -15,7 +15,7 @@ Trên PowerShell, dùng `py -3.13 -m venv .venv-eda` và `.\.venv-eda\Scripts\Ac
 ```bash
 python notebooks/make_sample_data.py
 export PM25_DATA_DIR="$PWD/outputs/notebook_sample"
-jupyter nbconvert --to notebook --execute --output-dir outputs/notebook_runs notebooks/*.ipynb
+jupyter nbconvert --to notebook --execute --output-dir outputs/notebook_runs notebooks/0[12]*.ipynb
 ```
 
 Trên PowerShell, đặt `$env:PM25_DATA_DIR = (Resolve-Path outputs/notebook_sample).Path` và truyền hai đường dẫn `.ipynb` rõ ràng vào lệnh `jupyter nbconvert`. Mở các notebook đã chạy trong `outputs/notebook_runs` để xem kết quả. Nếu bộ mẫu đã có, có thể dùng lại hoặc chọn một thư mục trống khác bằng `--output-dir`.
@@ -28,6 +28,18 @@ python run.py evaluate-spatial --train-path outputs/notebook_sample/marts/mart_s
 ```
 
 ## Chạy với dữ liệu nghiên cứu
+
+### Độ phủ trạm từ gói bàn giao
+
+Notebook 03 đọc số đo thật trong gói bàn giao đã giải nén. Các tệp cần có là `HANDOVER_MANIFEST.json`, `stations/dim_station.parquet` và `stations/fct_station_daily_observations.parquet`. Nếu giải nén ở nơi khác, đặt `PM25_BUNDLE_DIR` thành đường dẫn tuyệt đối tới thư mục đó.
+
+```bash
+jupyter nbconvert --to notebook --execute --output-dir outputs/notebook_runs notebooks/03_handover_station_coverage.ipynb
+```
+
+Mở notebook đã chạy trong `outputs/notebook_runs/`. Biểu đồ PNG và bảng CSV nằm trong `outputs/eda_station_coverage/`. Heatmap thể hiện tỷ lệ ngày hợp lệ theo trạm và tháng. Biểu đồ đường so sánh các tháng trên cùng một cửa sổ thời gian, giữa toàn bộ trạm có số đo và nhóm trạm cố định có độ phủ đủ đều.
+
+### EDA đầy đủ với bảng của pipeline
 
 Notebook đọc từ `data/` khi biến `PM25_DATA_DIR` chưa được thiết lập. Trỏ biến này đến một thư mục khác nếu các bảng nghiên cứu đặt ở nơi khác. Các bảng cần có gồm `core/dim_grid_1km.parquet`, `core/dim_station.parquet`, `core/fct_station_daily.parquet`, `staging/stg_openaq_hourly.parquet`, `marts/mart_grid_daily_features.parquet` và `marts/mart_station_daily_training.parquet`.
 

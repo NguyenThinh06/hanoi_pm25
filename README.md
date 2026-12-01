@@ -164,6 +164,8 @@ Spatial GroupKFold giữ riêng từng ô trong tập kiểm thử. Random KFold
 
 Lệnh `python run.py evaluate-spatial --buffer-km 5` đo sai số theo khoảng cách đến ô huấn luyện và so sánh Ridge với hai mô hình XGBoost trên cùng fold. Xem [cách chạy và đọc kết quả](archive/model_report.md#đánh-giá-bổ-sung-theo-khoảng-cách).
 
+Với gói bàn giao đã giải nén, `python run.py evaluate-handover-ridge` chạy một mốc tham chiếu dùng ngày và tọa độ. [Phương pháp và kết quả](docs/handover_analysis.md)
+
 ---
 
 ## 🌐 Giao Diện Bản Đồ & Trực Quan Hóa
@@ -172,6 +174,7 @@ Dashboard được xây dựng chuyên biệt để xử lý dữ liệu không 
 
 - **Leaflet HTML5 Canvas:** Render mượt mà **3.610 polygon ô lưới** trong một khung hình duy nhất, cho phép lia chuột, zoom và chọn ô với tốc độ 60 FPS.
 - **Bộ lọc động:** Lựa chọn linh hoạt ngày bất kỳ trong giai đoạn 2021–2026, chuyển đổi trực tiếp giữa Baseline 1 và Baseline 2 để so sánh độ chênh lệch nồng độ.
+- **Lớp chênh lệch:** Bật **Chênh lệch Baseline 2 − Baseline 1** để xem các ngày có dữ liệu cho cả hai mô hình, rồi chọn một ô để xem hai ước tính và hiệu số theo µg/m³.
 - **Lớp trạm quan trắc mặt đất:** Đánh dấu vị trí các trạm quan trắc thực tế, hiển thị số đo thực tế và cờ kiểm soát chất lượng (QC) để đối chiếu trực tiếp với ước tính của mô hình.
 - **Biểu đồ chuỗi thời gian:** Click vào bất kỳ ô lưới nào trên bản đồ để xem biểu đồ biến thiên nồng độ trong suốt một năm.
 

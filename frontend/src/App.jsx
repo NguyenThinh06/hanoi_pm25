@@ -1,19 +1,25 @@
 import { useMemo, useState } from 'react'
 import { url, useGet } from './api.js'
-import { BINS, NO_DATA, binLabel, fmt, fmtDate, nearestDate, yearWindow } from './lib.js'
+import {
+  BINS, DIFFERENCE_BANDS, NO_DATA, binLabel, commonDates, compareGrids, comparisonPair,
+  fmt, fmtDate, fmtDifference, nearestDate, yearWindow,
+} from './lib.js'
 import MapView from './MapView.jsx'
 import HistoryChart from './HistoryChart.jsx'
 
 const control = 'rounded border border-gray-300 bg-white px-2 py-1 text-sm disabled:opacity-40'
 
-function Legend({ showStations }) {
+function Legend({ showStations, comparing }) {
+  const bands = comparing ? DIFFERENCE_BANDS : BINS.map((bin, i) => ({ ...bin, label: binLabel(i) }))
   return (
     <div className="absolute bottom-6 left-2 z-10 rounded bg-white/95 p-2 text-xs shadow">
-      <p className="mb-1 font-medium">PM2.5 trung bình ngày (µg/m³)</p>
-      {BINS.map((b, i) => (
+      <p className="mb-1 font-medium">
+        {comparing ? 'Baseline 2 − Baseline 1 (µg/m³)' : 'PM2.5 trung bình ngày (µg/m³)'}
+      </p>
+      {bands.map((b) => (
         <div key={b.color} className="flex items-center gap-2">
           <span className="h-3 w-5" style={{ background: b.color }} />
-          {binLabel(i)}
+          {b.label}
         </div>
       ))}
       <div className="flex items-center gap-2">
@@ -41,11 +47,12 @@ function Legend({ showStations }) {
   )
 }
 
-function CellPanel({ feature, model, date, range, value, loading, stations, onClose }) {
+function CellPanel({ feature, model, date, range, value, comparison, loading, stations, onClose }) {
   const { grid_id, centroid_lon, centroid_lat } = feature.properties
   const [start, end] = yearWindow(date, range.min, range.max)
   const history = useGet(
-    url(`/api/grids/${encodeURIComponent(grid_id)}/history`, { model_id: model.model_id, start, end }),
+    comparison ? null :
+      url(`/api/grids/${encodeURIComponent(grid_id)}/history`, { model_id: model.model_id, start, end }),
   )
 
   return (
@@ -62,17 +69,34 @@ function CellPanel({ feature, model, date, range, value, loading, stations, onCl
         </button>
       </div>
 
-      <section className="mt-3">
-        <p className="text-xs text-gray-600">
-          Ước tính mô hình cho ô 1 km · {fmtDate(date)} · {model.label}
-        </p>
-        <p className="text-2xl font-semibold tabular-nums">
-          {loading ? '…' : `${fmt(value)} µg/m³`}
-        </p>
-        {!loading && value != null && (
-          <p className="text-xs text-gray-500 tabular-nums">Giá trị API: {value}</p>
-        )}
-      </section>
+      {comparison ? (
+        <section className="mt-3" aria-label="So sánh hai mô hình">
+          <p className="text-xs text-gray-600">Ước tính cho ô 1 km · {fmtDate(date)}</p>
+          <dl className="mt-1 space-y-1 text-sm tabular-nums">
+            <div className="flex justify-between gap-2">
+              <dt>Baseline 1</dt><dd>{loading ? '…' : `${fmt(comparison.baseline1)} µg/m³`}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt>Baseline 2</dt><dd>{loading ? '…' : `${fmt(comparison.baseline2)} µg/m³`}</dd>
+            </div>
+            <div className="flex justify-between gap-2 border-t border-gray-200 pt-1 font-semibold">
+              <dt>Baseline 2 − Baseline 1</dt><dd>{loading ? '…' : `${fmtDifference(value)} µg/m³`}</dd>
+            </div>
+          </dl>
+        </section>
+      ) : (
+        <section className="mt-3">
+          <p className="text-xs text-gray-600">
+            Ước tính mô hình cho ô 1 km · {fmtDate(date)} · {model.label}
+          </p>
+          <p className="text-2xl font-semibold tabular-nums">
+            {loading ? '…' : `${fmt(value)} µg/m³`}
+          </p>
+          {!loading && value != null && (
+            <p className="text-xs text-gray-500 tabular-nums">Giá trị API: {value}</p>
+          )}
+        </section>
+      )}
 
       {stations.length > 0 && (
         <section className="mt-3 rounded border border-gray-200 p-2">
@@ -91,25 +115,27 @@ function CellPanel({ feature, model, date, range, value, loading, stations, onCl
         </section>
       )}
 
-      <section className="mt-4">
-        <h3 className="mb-1 text-sm font-medium">
-          PM2.5 ước tính (µg/m³), {fmtDate(start)} – {fmtDate(end)}
-        </h3>
-        {history.error ? (
-          <p className="text-sm text-red-700">
-            {history.error}{' '}
-            <button className="underline" onClick={history.retry}>
-              Thử lại
-            </button>
-          </p>
-        ) : history.data ? (
-          <div className={history.loading ? 'opacity-50' : ''}>
-            <HistoryChart series={history.data.data} date={date} />
-          </div>
-        ) : (
-          <p className="text-sm text-gray-500">Đang tải…</p>
-        )}
-      </section>
+      {!comparison && (
+        <section className="mt-4">
+          <h3 className="mb-1 text-sm font-medium">
+            PM2.5 ước tính (µg/m³), {fmtDate(start)} – {fmtDate(end)}
+          </h3>
+          {history.error ? (
+            <p className="text-sm text-red-700">
+              {history.error}{' '}
+              <button className="underline" onClick={history.retry}>
+                Thử lại
+              </button>
+            </p>
+          ) : history.data ? (
+            <div className={history.loading ? 'opacity-50' : ''}>
+              <HistoryChart series={history.data.data} date={date} />
+            </div>
+          ) : (
+            <p className="text-sm text-gray-500">Đang tải…</p>
+          )}
+        </section>
+      )}
     </aside>
   )
 }
@@ -117,6 +143,7 @@ function CellPanel({ feature, model, date, range, value, loading, stations, onCl
 export default function App() {
   const [pickedModel, setPickedModel] = useState(null)
   const [pickedDate, setPickedDate] = useState(null)
+  const [compare, setCompare] = useState(false)
   const [showStations, setShowStations] = useState(true)
   const [cell, setCell] = useState(null)
 
@@ -127,33 +154,55 @@ export default function App() {
     modelList.find((m) => m.model_id === pickedModel) ??
     modelList.find((m) => m.is_default) ??
     modelList[0]
-  const modelId = model?.model_id
+  const pair = comparisonPair(modelList, model?.model_version)
+  const comparing = compare && Boolean(pair)
+  const modelId = comparing ? pair.baseline2.model_id : model?.model_id
+  const baseline1Id = comparing ? pair.baseline1.model_id : null
 
   const dates = useGet(modelId ? url('/api/dates', { model_id: modelId }) : null)
-  const dateList = dates.data?.data ?? []
-  const date = dateList.length ? nearestDate(dateList, pickedDate ?? dates.data.max_date) : null
+  const baseline1Dates = useGet(baseline1Id ? url('/api/dates', { model_id: baseline1Id }) : null)
+  const dateList = useMemo(() => {
+    const primary = dates.currentData?.data ?? []
+    return comparing ? commonDates(primary, baseline1Dates.currentData?.data ?? []) : primary
+  }, [comparing, dates.currentData, baseline1Dates.currentData])
+  const date = dateList.length ? nearestDate(dateList, pickedDate ?? dateList.at(-1)) : null
   const index = dateList.indexOf(date)
 
   const map = useGet(date ? url('/api/map', { date, model_id: modelId }) : null)
+  const baseline1Map = useGet(date && baseline1Id ? url('/api/map', { date, model_id: baseline1Id }) : null)
   const stations = useGet(date && showStations ? url('/api/stations', { date }) : null)
 
-  const values = useMemo(
-    () => new Map(map.data?.data?.map((d) => [d.grid_id, d.pm25_pred]) ?? []),
-    [map.data],
+  const mapData = map.currentData ?? (!comparing && map.data?.model_id === modelId ? map.data : undefined)
+  const primaryValues = useMemo(
+    () => new Map(mapData?.data?.map((d) => [d.grid_id, d.pm25_pred]) ?? []),
+    [mapData],
   )
-  const stationList = stations.data?.data
+  const baseline1Values = useMemo(
+    () => new Map(baseline1Map.currentData?.data?.map((d) => [d.grid_id, d.pm25_pred]) ?? []),
+    [baseline1Map.currentData],
+  )
+  const values = useMemo(
+    () => comparing ? compareGrids(baseline1Values, primaryValues) : primaryValues,
+    [comparing, baseline1Values, primaryValues],
+  )
+  const stationList = stations.currentData?.data
+  const gridId = cell?.properties.grid_id
 
-  const requests = [models, grids, dates, map, stations]
+  const requests = [models, grids, dates, baseline1Dates, map, baseline1Map, stations]
   const failed = requests.filter((r) => r.error)
   const busy = requests.some((r) => r.loading)
-  const notice =
-    models.data?.count === 0
-      ? 'Chưa có mô hình nào được nạp dữ liệu.'
-      : dates.data?.count === 0
-        ? 'Mô hình này chưa có dữ liệu ngày.'
-        : map.data?.count === 0
-          ? 'Không có dữ liệu cho ngày đã chọn.'
-          : null
+  let notice = null
+  if (models.data?.count === 0) {
+    notice = 'Chưa có mô hình nào được nạp dữ liệu.'
+  } else if (comparing && dates.currentData && baseline1Dates.currentData && !dateList.length) {
+    notice = 'Hai mô hình không có ngày dữ liệu chung.'
+  } else if (comparing && map.currentData && baseline1Map.currentData && !values.size) {
+    notice = 'Ngày đã chọn không có ô với đủ hai ước tính.'
+  } else if (dates.currentData?.count === 0) {
+    notice = 'Mô hình này chưa có dữ liệu ngày.'
+  } else if (map.currentData?.count === 0) {
+    notice = 'Không có dữ liệu cho ngày đã chọn.'
+  }
 
   return (
     <div className="flex min-h-dvh flex-col bg-white text-gray-900 md:h-dvh">
@@ -169,7 +218,8 @@ export default function App() {
           Mô hình
           <select
             className={`${control} min-w-0`}
-            value={modelId ?? ''}
+            value={model?.model_id ?? ''}
+            disabled={comparing}
             onChange={(e) => setPickedModel(e.target.value)}
           >
             {modelList.map((m) => (
@@ -178,6 +228,11 @@ export default function App() {
               </option>
             ))}
           </select>
+        </label>
+
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={comparing} disabled={!pair} onChange={(e) => setCompare(e.target.checked)} />
+          Chênh lệch Baseline 2 − Baseline 1
         </label>
 
         <div className="flex items-center gap-1 text-sm">
@@ -195,8 +250,8 @@ export default function App() {
             type="date"
             className={control}
             value={date ?? ''}
-            min={dates.data?.min_date ?? undefined}
-            max={dates.data?.max_date ?? undefined}
+            min={dateList[0]}
+            max={dateList.at(-1)}
             onChange={(e) => e.target.value && setPickedDate(e.target.value)}
           />
           <button
@@ -229,11 +284,12 @@ export default function App() {
           <MapView
             geojson={grids.data}
             values={values}
+            comparing={comparing}
             stations={stationList}
             selectedId={cell?.properties.grid_id}
             onSelect={setCell}
           />
-          <Legend showStations={showStations} />
+          <Legend showStations={showStations} comparing={comparing} />
           {(busy || notice) && (
             <div
               role="status"
@@ -250,10 +306,11 @@ export default function App() {
             feature={cell}
             model={model}
             date={date}
-            range={{ min: dates.data.min_date, max: dates.data.max_date }}
-            value={values.get(cell.properties.grid_id)}
-            loading={map.loading}
-            stations={(stationList ?? []).filter((s) => s.grid_id === cell.properties.grid_id)}
+            range={{ min: dateList[0], max: dateList.at(-1) }}
+            value={values.get(gridId)}
+            comparison={comparing ? { baseline1: baseline1Values.get(gridId), baseline2: primaryValues.get(gridId) } : null}
+            loading={map.loading || baseline1Map.loading}
+            stations={(stationList ?? []).filter((s) => s.grid_id === gridId)}
             onClose={() => setCell(null)}
           />
         )}

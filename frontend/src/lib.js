@@ -12,6 +12,51 @@ export const BINS = [
 ]
 export const NO_DATA = '#d1d5db'
 
+export const DIFFERENCE_BANDS = [
+  { label: '< −10', color: '#14547e' },
+  { label: '−10 đến < −5', color: '#3584b4' },
+  { label: '−5 đến < −1', color: '#a8d6ed' },
+  { label: '−1 đến +1', color: '#fff9ea' },
+  { label: '> +1 đến +5', color: '#edbf90' },
+  { label: '> +5 đến +10', color: '#c6773d' },
+  { label: '> +10', color: '#89391f' },
+]
+
+export function differenceColor(value) {
+  if (!Number.isFinite(value)) return NO_DATA
+  const magnitude = Math.abs(value)
+  const band = magnitude <= 1 ? 0 : magnitude <= 5 ? 1 : magnitude <= 10 ? 2 : 3
+  return DIFFERENCE_BANDS[3 + Math.sign(value) * band].color
+}
+
+export function comparisonPair(models, preferredVersion) {
+  const baseline1 = new Map(
+    models.filter((m) => m.model_id.startsWith('Baseline_1_OpenAQ_Meteo:'))
+      .map((m) => [m.model_version, m]),
+  )
+  const baseline2 = models.filter((m) =>
+    m.model_id.startsWith('Baseline_2_OpenAQ_Meteo_Sat:') && baseline1.has(m.model_version))
+  const b2 = baseline2.find((m) => m.model_version === preferredVersion)
+    ?? baseline2.find((m) => m.is_default) ?? baseline2[0]
+  return b2 ? { baseline1: baseline1.get(b2.model_version), baseline2: b2 } : null
+}
+
+export function commonDates(first, second) {
+  const other = new Set(second)
+  return first.filter((day) => other.has(day))
+}
+
+export function compareGrids(baseline1, baseline2) {
+  const differences = new Map()
+  for (const [grid, value2] of baseline2) {
+    const value1 = baseline1.get(grid)
+    if (Number.isFinite(value1) && Number.isFinite(value2)) {
+      differences.set(grid, value2 - value1)
+    }
+  }
+  return differences
+}
+
 export const colorFor = (v) =>
   v == null ? NO_DATA : BINS.find((b) => v < b.max).color
 
@@ -26,6 +71,13 @@ export const fmt = (v) =>
   v == null
     ? '—'
     : v.toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+export const fmtDifference = (value) => {
+  if (!Number.isFinite(value)) return '—'
+  const magnitude = fmt(Math.abs(value))
+  const sign = Math.abs(value) < 0.005 ? '' : value < 0 ? '−' : '+'
+  return `${sign}${magnitude}`
+}
 
 // Ngày là chuỗi lịch Hà Nội; tính trên UTC để không bị lệch múi giờ của trình duyệt.
 export const dayNum = (iso) => Date.parse(`${iso}T00:00:00Z`) / 86400000

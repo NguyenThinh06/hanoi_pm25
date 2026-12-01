@@ -11,6 +11,7 @@ Các lệnh chính:
   python run.py build            -> chạy trọn bộ dims -> staging -> facts -> marts
   python run.py evaluate         -> chạy 3 phép đánh giá (Spatial GroupKFold, Random KFold, Temporal Split)
   python run.py evaluate-spatial -> so sánh Ridge/XGBoost và đo độ nhạy với vùng đệm không gian
+  python run.py evaluate-handover-ridge -> đánh giá Ridge bằng số đo thật và tọa độ từ gói bàn giao
   python run.py train-final      -> huấn luyện & lưu 2 model cuối trên toàn bộ dữ liệu hợp lệ vào outputs/models/
   python run.py train            -> chạy trọn bộ evaluate + train-final (kèm --estimate-grid nếu ước tính lưới)
   python run.py predict          -> sinh dự đoán hồi cứu PM2.5 trên toàn lưới từ hai model đã lưu
@@ -87,6 +88,11 @@ def main() -> None:
     p_spatial.add_argument("--seed", type=int, default=42)
     p_spatial.add_argument("--buffer-km", type=float, default=5.0, help="Bán kính vùng đệm theo km")
     p_spatial.add_argument("--all-days", action="store_true", help="Dùng cả ngày có < 18 giờ hợp lệ")
+
+    p_handover = sub.add_parser("evaluate-handover-ridge", help="Đánh giá Ridge bằng lịch, tọa độ và số đo bàn giao")
+    p_handover.add_argument("--bundle-dir", type=Path, default=Path(__file__).resolve().parent)
+    p_handover.add_argument("--output-dir", type=Path)
+    p_handover.add_argument("--folds", type=int, default=5)
 
     p_tf = sub.add_parser(
         "train-final",
@@ -240,6 +246,21 @@ def main() -> None:
         except (FileNotFoundError, ValueError) as exc:
             p_spatial.exit(2, f"{exc}\n")
         print(f"{metrics['run_id']}: {output_dir / 'metrics.json'}")
+
+    elif args.cmd == "evaluate-handover-ridge":
+        from src.common.config import OUTPUTS
+        from src.models.handover_ridge import evaluate_handover_ridge
+
+        output_dir = args.output_dir or OUTPUTS / "evaluation" / "handover_ridge"
+        try:
+            metrics = evaluate_handover_ridge(args.bundle_dir, output_dir, args.folds)
+        except (FileNotFoundError, ValueError) as exc:
+            p_handover.exit(2, f"{exc}\n")
+        print(
+            f"MAE {metrics['mae_ug_m3']:.4f} µg/m³ · "
+            f"Macro-MAE theo ô {metrics['macro_mae_by_grid_ug_m3']:.4f} µg/m³ · "
+            f"{output_dir / 'metrics.json'}"
+        )
 
     elif args.cmd == "train-final":
         from src.common.config import MART_GRID_DAILY, OUTPUTS
