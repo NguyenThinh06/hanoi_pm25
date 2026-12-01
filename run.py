@@ -305,7 +305,10 @@ def main() -> None:
         )
 
     elif args.cmd == "lint":
-        cmd = [py, "-m", "ruff", "check", "src", "tests", "scripts", "run.py", "notebooks/make_sample_data.py"]
+        cmd = [
+            py, "-m", "ruff", "check", "src", "tests", "scripts", "run.py",
+            "notebooks/make_sample_data.py", "notebooks/eda_charts.py",
+        ]
         if args.fix:
             cmd.append("--fix")
         _exec(cmd)

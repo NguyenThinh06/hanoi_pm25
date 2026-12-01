@@ -37,7 +37,7 @@ Notebook 03 đọc số đo thật trong gói bàn giao đã giải nén. Các t
 jupyter nbconvert --to notebook --execute --output-dir outputs/notebook_runs notebooks/03_handover_station_coverage.ipynb
 ```
 
-Mở notebook đã chạy trong `outputs/notebook_runs/`. Biểu đồ PNG và bảng CSV nằm trong `outputs/eda_station_coverage/`. Heatmap thể hiện tỷ lệ ngày hợp lệ theo trạm và tháng. Biểu đồ đường so sánh các tháng trên cùng một cửa sổ thời gian, giữa toàn bộ trạm có số đo và nhóm trạm cố định có độ phủ đủ đều.
+Mở notebook đã chạy trong `outputs/notebook_runs/`. Biểu đồ PNG 220 dpi và bảng CSV nằm trong `outputs/eda_station_coverage/`. Heatmap cho xem tỷ lệ ngày hợp lệ của từng trạm cùng số trạm có dữ liệu mỗi tháng. Biểu đồ so sánh gồm hai đường PM2.5 trung bình tháng và phần cột chênh lệch có mốc 0. Số trạm góp dữ liệu được ghi dưới mỗi tháng.
 
 ### EDA đầy đủ với bảng của pipeline
 
