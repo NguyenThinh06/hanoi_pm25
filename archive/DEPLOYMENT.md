@@ -51,31 +51,11 @@ flowchart LR
 
 ---
 
-## 2. Khởi động 1-Chạm (One-Command Startup)
+## 2. Khởi động từ bản clone mới
 
-### Bước 1: Chuẩn bị biến môi trường
-Sao chép file mẫu `.env.example` thành `.env` (tùy chỉnh mật khẩu nếu cần):
+Chạy `bash run.sh` hoặc `.\run.ps1` từ repo. Script tạo `.env`, tải và giải nén gói bàn giao khi cần. Compose chờ PostGIS sẵn sàng, chạy importer rồi kiểm tra API và dashboard qua `/health`.
 
-```powershell
-cp .env.example .env
-```
-
-### Bước 2: Khởi động toàn bộ cụm dịch vụ
-Khởi chạy cả 3 dịch vụ ở chế độ chạy ngầm (`-d`):
-
-```powershell
-docker compose up -d --build
-```
-
-Docker Compose sẽ tự động:
-1. Chờ container cơ sở dữ liệu `db` đạt trạng thái `healthy` (`pg_isready`).
-2. Khởi động container `api`, kiểm tra sức khỏe tại endpoint `/health`.
-3. Khởi động container `frontend` và sẵn sàng đón nhận lưu lượng truy cập.
-
-### Bước 3: Truy cập ứng dụng
-* **Giao diện Dashboard người dùng:** 👉 [http://localhost](http://localhost) (cổng 80)
-* **Tài liệu API Swagger UI:** 👉 [http://localhost:8000/docs](http://localhost:8000/docs)
-* **Kiểm tra trạng thái hệ thống:** 👉 [http://localhost/health](http://localhost/health)
+Dashboard dùng cổng 80 và API dùng cổng 8000 theo mặc định. Script in URL theo các cổng đã cấu hình. Khi cần build lại image, dùng `bash run.sh --build` hoặc `.\run.ps1 -Build`.
 
 ---
 
@@ -84,34 +64,38 @@ Docker Compose sẽ tự động:
 Sau khi cơ sở dữ liệu khởi động lần đầu, chạy script import dữ liệu bàn giao:
 
 ### Cách 1: Nạp thử nghiệm nhanh (Smoke Test 1 tháng — Khuyến nghị)
+
+`bash run.sh` hoặc `.\run.ps1` nạp tháng `2024-01` theo cấu hình mẫu. Chọn tháng khác bằng `IMPORT_SMOKE_MONTH=YYYY-MM` trong `.env`.
 Nạp dữ liệu không gian, trạm quan trắc và partition tháng `2024-01` của cả 2 model (~220.000 dòng):
 
 ```powershell
-python scripts/import.py --bundle-dir outputs/handover_staging --smoke-month 2024-01
+python scripts/import.py --bundle-dir . --smoke-month 2024-01
 ```
 
-### Cách 2: Nạp toàn bộ dữ liệu lịch sử 5 năm
-Nạp toàn bộ 15.154.780 bản ghi prediction qua 69 partition tháng:
+### Cách 2: Nạp toàn bộ dữ liệu lịch sử
+
+Dùng `bash run.sh --full-data` hoặc `.\run.ps1 -FullData`. Compose cập nhật dữ liệu trong volume hiện có và khởi động lại API để tải danh sách ngày mới. Có thể tăng `PM25_WAIT_TIMEOUT` (giây) trong môi trường gọi script nếu máy cần thêm thời gian nạp.
+Lệnh gọi importer trực tiếp nạp 15.154.780 dòng trong 69 tháng cho mỗi mô hình.
 
 ```powershell
-python scripts/import.py --bundle-dir outputs/handover_staging
+python scripts/import.py --bundle-dir . --smoke-month all
 ```
 
 > [!NOTE]
-> Script `import.py` có tính chất **idempotent** (chạy lại nhiều lần không sinh bản ghi trùng lặp nhờ cơ chế `ON CONFLICT DO NOTHING` trên khóa tự nhiên `(grid_id, date, model_id)`).
+Script `import.py` cập nhật bản ghi hiện có theo khóa `(grid_id, date, model_id)` bằng `ON CONFLICT DO UPDATE`. Chạy lại cùng gói giữ nguyên số bản ghi.
 
 ---
 
 ## 4. Biên bản & Kịch bản Đối soát 3 Điểm Bắt buộc
 
-Theo quy định tại **Mục 6.2 của `docs/HANDOVER.md`**, trước khi nghiệm thu phải chọn ngẫu nhiên 3 cặp ô - ngày và so sánh khớp số liệu tuyệt đối qua chuỗi luân chuyển:
-
-$$\text{File Parquet nguồn} \longrightarrow \text{Database PostgreSQL} \longrightarrow \text{FastAPI Response} \longrightarrow \text{Giao diện React UI}$$
+Theo [hợp đồng bàn giao](HANDOVER.md), script kiểm tra ba điểm mẫu trong tháng 01/2024. Mỗi điểm đạt khi Parquet, PostgreSQL và `GET /api/map` cùng trả về một giá trị hữu hạn bằng nhau.
 
 ### Chạy kiểm tra tự động:
 ```powershell
-python scripts/verify_reconciliation.py --api-url http://localhost
+python scripts/verify_reconciliation.py --bundle-dir . --api-url http://localhost
 ```
+
+`--bundle-dir` trỏ đến thư mục đã giải nén chứa `predictions/`. Script đọc `DATABASE_URL` từ môi trường hoặc `.env`. Dùng URL dashboard đã in khi chạy nếu đã đổi cổng. CI tự tạo một bộ bàn giao giả lập hai tháng để kiểm tra cả chế độ demo và nạp đầy đủ.
 
 ### Kết quả mẫu đạt tiêu chuẩn nghiệm thu:
 ```text

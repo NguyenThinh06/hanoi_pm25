@@ -1,0 +1,44 @@
+# Chạy lại EDA
+
+Hai notebook chạy với **Python 3.13**. Tạo môi trường riêng và cài các phiên bản đã kiểm thử từ thư mục gốc repo.
+
+```bash
+python3.13 -m venv .venv-eda
+source .venv-eda/bin/activate
+python -m pip install -r requirements-notebooks.txt
+```
+
+Trên PowerShell, dùng `py -3.13 -m venv .venv-eda` và `.\.venv-eda\Scripts\Activate.ps1`.
+
+## Chạy thử với dữ liệu mẫu
+
+```bash
+python notebooks/make_sample_data.py
+export PM25_DATA_DIR="$PWD/outputs/notebook_sample"
+jupyter nbconvert --to notebook --execute --output-dir outputs/notebook_runs notebooks/*.ipynb
+```
+
+Trên PowerShell, đặt `$env:PM25_DATA_DIR = (Resolve-Path outputs/notebook_sample).Path` và truyền hai đường dẫn `.ipynb` rõ ràng vào lệnh `jupyter nbconvert`. Mở các notebook đã chạy trong `outputs/notebook_runs` để xem kết quả. Nếu bộ mẫu đã có, có thể dùng lại hoặc chọn một thư mục trống khác bằng `--output-dir`.
+
+Bộ mẫu cố định gồm 17 ô, 11 trạm giả lập, các ngày đại diện qua bốn mùa và các giá trị thiếu để chạy đủ phần khám phá. Các chỉ số tính trên bộ mẫu dùng để minh họa thao tác. Để chạy phép đánh giá bổ sung với cùng bộ mẫu, cài `requirements.txt` trong môi trường pipeline riêng rồi chạy lệnh sau từ thư mục gốc.
+
+```bash
+python run.py evaluate-spatial --train-path outputs/notebook_sample/marts/mart_station_daily_training.parquet \
+  --output-dir outputs/notebook_sample_evaluation
+```
+
+## Chạy với dữ liệu nghiên cứu
+
+Notebook đọc từ `data/` khi biến `PM25_DATA_DIR` chưa được thiết lập. Trỏ biến này đến một thư mục khác nếu các bảng nghiên cứu đặt ở nơi khác. Các bảng cần có gồm `core/dim_grid_1km.parquet`, `core/dim_station.parquet`, `core/fct_station_daily.parquet`, `staging/stg_openaq_hourly.parquet`, `marts/mart_grid_daily_features.parquet` và `marts/mart_station_daily_training.parquet`.
+
+Nếu chưa có các bảng này, cài `requirements.txt` trong môi trường pipeline và cấu hình `OPENAQ_API_KEY`, `GEE_PROJECT` theo `.env.example`. Dùng quyền truy cập Earth Engine hợp lệ và chạy theo thứ tự sau.
+
+```bash
+python run.py fetch-openaq
+python run.py dims
+python run.py fetch-meteo
+python run.py fetch-satellite
+python run.py build
+```
+
+Chạy lại lệnh `nbconvert` với môi trường notebook sau khi tạo đủ bảng. Gói bàn giao phục vụ dashboard chỉ chứa lớp hình học, số đo trạm, metadata và kết quả ước tính. Để tái tạo đúng số liệu lịch sử khi nguồn ngoài đã cập nhật, cần lưu lại cùng phiên bản bảng đầu vào với lần chạy nghiên cứu.

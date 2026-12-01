@@ -37,6 +37,9 @@ jobs:
       - name: Check lint
         run: python run.py lint
 
+      - name: Check published evaluation tables
+        run: python scripts/render_evaluation_summary.py --check
+
       - name: Run unit tests
         run: python run.py test
 
@@ -51,3 +54,36 @@ jobs:
           npm ci
           npm test
           npm run build
+
+      - name: Smoke test the Docker handover
+        env:
+          FRONTEND_PORT: "18080"
+          API_PORT: "18000"
+          POSTGRES_PORT: "15432"
+          DATABASE_URL: postgresql://hanoi_pm25:hanoi_pm25_secret@localhost:15432/hanoi_pm25
+          PM25_WAIT_TIMEOUT: "120"
+        run: |
+          export PYTHONPATH="$PWD"
+          python tests/fixtures/make_handover.py .
+          bash run.sh --build
+          curl --fail --silent --show-error "http://localhost:$FRONTEND_PORT/health"
+          python scripts/verify_reconciliation.py --bundle-dir . --api-url "http://localhost:$FRONTEND_PORT"
+          TEST_DATABASE_URL="$DATABASE_URL" python -m pytest -q -m postgres
+
+          check_dates() {
+            curl --fail --silent --show-error --get "http://localhost:$FRONTEND_PORT/api/dates" \
+              --data-urlencode "model_id=Baseline_1_OpenAQ_Meteo:v2.0.0-retrospective" |
+              python -c 'import json, sys; assert json.load(sys.stdin)["data"] == sys.argv[1:]' "$@"
+          }
+          check_dates 2024-01-15
+          bash run.sh --full-data
+          check_dates 2024-01-15 2024-02-15
+        shell: bash
+
+      - name: Show Compose logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Clean up the smoke test stack
+        if: always()
+        run: docker compose down -v --remove-orphans

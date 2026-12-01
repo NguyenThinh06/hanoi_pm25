@@ -39,18 +39,8 @@ Hai mô hình XGBoost cuối cùng được huấn luyện trên 100% dữ liệ
   - Postprocessing policy: Cắt các giá trị dự đoán âm về 0.0 µg/m³ (`y_pred = np.clip(raw_pred, 0.0, None)`).
 
 ### 1.4. Kết quả đánh giá chuẩn hóa (3 phương pháp)
-1. **Spatial GroupKFold (`spatial_groupkfold` — Đánh giá chính, GroupKFold 5-fold theo `grid_id`):**
-   - Đánh giá khả năng dự đoán tại các ô chưa từng có trạm quan trắc.
-   - **Baseline 2 thắng nhất quán trên mọi chỉ số:**
-     - MAE: **11,0451 µg/m³** (so với 11,5955 µg/m³ của Baseline 1, giảm 4,7%).
-     - RMSE: **15,9541 µg/m³** (so với 16,7911 µg/m³ của Baseline 1).
-     - R²: **0,5894** (so với 0,5452 của Baseline 1).
-     - Macro-MAE theo ô: **10,6515 µg/m³** (so với 11,1494 µg/m³ của Baseline 1).
-     - Baseline 2 thắng ở 4/5 fold và 17/30 ô lưới.
-2. **Random KFold (`random_kfold` — Benchmark tham khảo, KFold 5-fold ngẫu nhiên theo dòng):**
-   - MAE: Baseline 1 = 6,6247 µg/m³, Baseline 2 = 6,7710 µg/m³; R² đạt ~0,83 – 0,84. Minh họa hiện tượng rò rỉ không-thời gian khi chia ngẫu nhiên khiến metric lạc quan quá mức.
-3. **Temporal Split (`temporal_split` — Đánh giá bổ sung theo thời gian, Train < 2026, Val 2026):**
-   - Baseline 2 thắng nhẹ trên metric gộp (MAE = 11,0847 so với 11,1443 µg/m³) và **thắng vượt trội ở các ngày có dữ liệu vệ tinh AOD** (MAE = 17,1562 so với 19,5302 µg/m³, giảm 12,2%).
+
+Spatial GroupKFold giữ riêng từng ô lưới để đánh giá ngoại suy. Random KFold minh họa tác động của việc chia ngẫu nhiên theo dòng. Temporal Split dùng giai đoạn trước 2026 để huấn luyện và 9 tháng đầu năm 2026 để đánh giá. [Bảng kết quả và nguồn số liệu](model_report.md#41-tổng-hợp-so-sánh-hai-baseline-trên-ba-phương-pháp-đánh-giá)
 
 ### 1.5. Toàn bộ Prediction toàn lưới đã được sinh sẵn
 Toàn bộ suy luận trên toàn bộ 7.577.390 dòng của lưới 1 km qua 2.099 ngày cho cả 2 mô hình đã được thực thi hoàn tất và kiểm tra tự động:

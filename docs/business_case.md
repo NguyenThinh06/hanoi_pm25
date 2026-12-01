@@ -156,10 +156,8 @@ graph TD
 - **Lý do đặt câu hỏi:** Kiểm chứng hiện tượng rò rỉ dữ liệu không gian (spatial leakage) — một lỗi kinh điển trong các đồ án học máy trên dữ liệu không gian.
 - **Biến sử dụng:** Kết quả chạy 5-Fold `Random KFold` so với 5-Fold `Spatial GroupKFold` của cả 2 baseline.
 - **Phương pháp phân tích:** So sánh sự sụt giảm hiệu năng giữa 2 chiến lược chia tập.
-- **Kết quả thực tế đã xác minh:**
-  - Khi chia ngẫu nhiên theo dòng (**Random KFold**): Mô hình đạt chỉ số "đẹp nhân tạo" với $\text{MAE} \approx 6,6 - 6,7\ \mu\text{g/m}^3$ và $R^2 \approx 0,83 - 0,84$.
-  - Khi chia cô lập theo ô lưới (**Spatial GroupKFold**): $\text{MAE}$ thực tế tăng lên **$11,0 - 11,6\ \mu\text{g/m}^3$** và $R^2$ sụt giảm về **$0,55 - 0,59$**.
-- **Kết luận khoa học quan trọng:** Random KFold làm rò rỉ thông tin vì trong cùng một ngày, trạm A và trạm B cách nhau vài km có nồng độ tương đồng nhau. Nếu trạm A ở tập Train và trạm B ở tập Test, mô hình chỉ đơn thuần "nhớ" ngày hôm đó thay vì học được quy luật không gian. **Spatial GroupKFold mới là thước đo trung thực nhất phản ánh năng lực ước tính tại 3.580 ô không có trạm đo!**
+- **Kết quả đã công bố:** Sai số tăng đối với cả hai mô hình khi giữ riêng từng ô lưới bằng Spatial GroupKFold. [Bảng MAE, RMSE và R²](../archive/model_report.md#41-tổng-hợp-so-sánh-hai-baseline-trên-ba-phương-pháp-đánh-giá)
+- **Diễn giải:** Random KFold có thể phân các ngày ở cùng ô vào cả tập huấn luyện lẫn kiểm thử. Spatial GroupKFold loại bỏ sự trùng lặp theo ô. Phép đánh giá có vùng đệm còn kiểm tra độ nhạy khi các ô huấn luyện gần ô kiểm thử bị loại bỏ.
 
 ---
 

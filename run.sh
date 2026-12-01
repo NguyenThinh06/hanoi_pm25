@@ -4,6 +4,17 @@
 # ==============================================================================
 set -euo pipefail
 
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+
+compose_args=(up -d --wait --wait-timeout "${PM25_WAIT_TIMEOUT:-900}")
+for arg in "$@"; do
+    case "$arg" in
+        --build) compose_args+=(--build) ;;
+        --full-data) export IMPORT_SMOKE_MONTH=all ;;
+        *) echo "Cách dùng: ./run.sh [--build] [--full-data]" >&2; exit 2 ;;
+    esac
+done
+
 echo "================================================================================"
 echo "     PM2.5 HÀ NỘI — KHỞI ĐỘNG TOÀN BỘ HỆ THỐNG 1-CHẠM (DOCKER COMPOSE)          "
 echo "================================================================================"
@@ -64,47 +75,27 @@ if [ ! -f "HANDOVER_MANIFEST.json" ]; then
     fi
 
     echo "  -> Đang giải nén gói dữ liệu..."
-    tar -xzf "$BUNDLE_TAR"
+    if ! tar -xzf "$BUNDLE_TAR" || [ ! -f "HANDOVER_MANIFEST.json" ]; then
+        echo "Giải nén gói bàn giao thất bại." >&2
+        exit 1
+    fi
     echo "  -> Giải nén hoàn tất."
 else
     echo "  -> Dữ liệu bàn giao đã sẵn sàng."
 fi
 
-# 4. Khởi động Docker Compose
-echo -e "\n[4/5] Khởi động cụm dịch vụ Docker (PostGIS, Importer, FastAPI, Nginx)..."
-if [ "${1:-}" = "--build" ]; then
-    echo "  -> Đang build lại các container (--build)..."
-    docker compose up -d --build
-else
-    echo "  -> Khởi động container (sử dụng cache hiện có)..."
-    docker compose up -d
+# 4. Khởi động và chờ PostGIS, importer, API và dashboard.
+echo -e "\n[4/5] Khởi động Docker Compose và chờ nạp dữ liệu..."
+if ! docker compose "${compose_args[@]}"; then
+    echo "Hệ thống chưa sẵn sàng. Kiểm tra bằng: docker compose logs importer api frontend" >&2
+    exit 1
 fi
 
-# 5. Chờ hệ thống sẵn sàng
-echo -e "\n[5/5] Đang chờ hệ thống nạp dữ liệu và sẵn sàng phục vụ..."
-timeout=180
-elapsed=0
-ready=0
-
-while [ $elapsed -lt $timeout ]; do
-    sleep 3
-    elapsed=$((elapsed + 3))
-    if curl -s -f http://localhost/health >/dev/null 2>&1; then
-        ready=1
-        break
-    fi
-    printf "."
-done
-
-echo ""
-if [ $ready -eq 1 ]; then
-    echo "================================================================================"
-    echo "           HỆ THỐNG PM2.5 HÀ NỘI ĐÃ SẴN SÀNG HOẠT ĐỘNG!                        "
-    echo "================================================================================"
-    echo "  🌐 Giao diện Dashboard : http://localhost"
-    echo "  📚 Tài liệu API Swagger: http://localhost:8000/docs"
-    echo "  💚 Kiểm tra sức khỏe   : http://localhost/health"
-    echo "================================================================================"
-else
-    echo "Container đang nạp dữ liệu. Bạn có thể xem log bằng: docker compose logs -f"
-fi
+# 5. Lấy cổng thực tế, kể cả khi đã đổi trong .env.
+frontend_address=$(docker compose port frontend 80)
+api_address=$(docker compose port api 8000)
+dashboard_url="http://localhost:${frontend_address##*:}"
+echo -e "\n[5/5] Hệ thống đã sẵn sàng."
+echo "  Giao diện Dashboard : $dashboard_url"
+echo "  Tài liệu API Swagger: http://localhost:${api_address##*:}/docs"
+echo "  Kiểm tra sức khỏe   : $dashboard_url/health"
