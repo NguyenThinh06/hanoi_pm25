@@ -19,6 +19,13 @@ function stationStyle(s) {
     : { pane, radius: 7, color: '#111827', weight: 2, dashArray: '3 3', fillColor, fillOpacity: 1 }
 }
 
+function stationTooltip(s) {
+  const measured = s.has_observation && s.pm25_observed != null
+  if (!measured) return `<b>${esc(s.station_name)}</b><br>Không có số đo trong ngày`
+  const warn = !s.is_valid_day ? ' · ⚠ dưới 18 giờ' : ''
+  return `<b>${esc(s.station_name)}</b><br>Số đo thực: <b>${fmt(s.pm25_observed)} µg/m³</b>${warn}`
+}
+
 function stationPopup(s, estimate, comparing) {
   const measured = s.has_observation && s.pm25_observed != null
   const measuredHtml = measured
@@ -114,12 +121,12 @@ export default function MapView({ geojson, values, stations, selectedId, onSelec
         .on('click', () => {
           if (feature) latest.current.onSelect(feature, { station_id: s.station_id, station_name: s.station_name })
         })
-        .bindTooltip(`Trạm: ${esc(s.station_name)}`)
-        .bindPopup(stationPopup(s, values.get(s.grid_id), comparing))
-        .addTo(group)
+        .bindTooltip(stationTooltip(s))
+      if (!feature) marker.bindPopup(stationPopup(s, values.get(s.grid_id), comparing))
+      marker.addTo(group)
       marker.getElement().style.pointerEvents = 'auto'
     }
   }, [geojson, stations, values, comparing])
 
-  return <div ref={elRef} className="isolate h-full w-full" aria-label="Bản đồ lưới PM2.5 Hà Nội" />
+  return <div ref={elRef} className="absolute inset-0 isolate" aria-label="Bản đồ lưới PM2.5 Hà Nội" />
 }

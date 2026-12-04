@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { url, useGet } from './api.js'
 import {
   BINS, DIFFERENCE_BANDS, NO_DATA, binLabel, commonDates, compareGrids, comparisonPair,
@@ -10,37 +10,51 @@ import HistoryChart from './HistoryChart.jsx'
 const control = 'rounded border border-gray-300 bg-white px-2 py-1 text-sm disabled:opacity-40'
 
 function Legend({ showStations, comparing }) {
+  const [open, setOpen] = useState(() =>
+    typeof window === 'undefined' ? true : window.matchMedia('(min-width: 768px)').matches,
+  )
   const bands = comparing ? DIFFERENCE_BANDS : BINS.map((bin, i) => ({ ...bin, label: binLabel(i) }))
   return (
-    <div className="absolute bottom-6 left-2 z-10 rounded bg-white/95 p-2 text-xs shadow">
-      <p className="mb-1 font-medium">
-        {comparing ? 'Baseline 2 − Baseline 1 (µg/m³)' : 'PM2.5 trung bình ngày (µg/m³)'}
-      </p>
-      {bands.map((b) => (
-        <div key={b.color} className="flex items-center gap-2">
-          <span className="h-3 w-5" style={{ background: b.color }} />
-          {b.label}
-        </div>
-      ))}
-      <div className="flex items-center gap-2">
-        <span className="h-3 w-5" style={{ background: NO_DATA }} />
-        Không có dữ liệu
-      </div>
-      {showStations && (
-        <div className="mt-2 border-t border-gray-200 pt-1">
-          <p className="mb-1 font-medium">Trạm (số đo thực)</p>
+    <div className="absolute bottom-6 left-2 z-10 max-w-[calc(100%-1rem)] rounded bg-white/95 text-xs shadow">
+      <button
+        type="button"
+        className="flex w-full items-center justify-between gap-3 px-2.5 py-1.5 text-left font-medium"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span>{comparing ? 'Chú giải chênh lệch (µg/m³)' : 'Chú giải PM2.5 (µg/m³)'}</span>
+        <span className="text-gray-500" aria-hidden="true">{open ? '−' : '+'}</span>
+      </button>
+      {open && (
+        <div className="border-t border-gray-200 px-2.5 pt-1.5 pb-2">
+          {comparing && <p className="mb-1 text-[11px] text-gray-600">Baseline 2 − Baseline 1</p>}
+          {bands.map((b) => (
+            <div key={b.color} className="flex items-center gap-2">
+              <span className="h-3 w-5 shrink-0" style={{ background: b.color }} />
+              {b.label}
+            </div>
+          ))}
           <div className="flex items-center gap-2">
-            <span className="ml-1 h-3 w-3 rounded-full border-2 border-gray-900 bg-orange-300" />
-            Đạt chuẩn ngày
+            <span className="h-3 w-5 shrink-0" style={{ background: NO_DATA }} />
+            Không có dữ liệu
           </div>
-          <div className="flex items-center gap-2">
-            <span className="ml-1 h-3 w-3 rounded-full border-2 border-dashed border-gray-900 bg-orange-300" />
-            ⚠ Dưới 18 giờ hợp lệ
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="ml-1 h-3 w-3 rounded-full border border-gray-600 bg-white" />
-            Không có số đo
-          </div>
+          {showStations && (
+            <div className="mt-2 border-t border-gray-200 pt-1">
+              <p className="mb-1 font-medium">Trạm (số đo thực)</p>
+              <div className="flex items-center gap-2">
+                <span className="ml-1 h-3 w-3 shrink-0 rounded-full border-2 border-gray-900 bg-orange-300" />
+                Đạt chuẩn ngày
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="ml-1 h-3 w-3 shrink-0 rounded-full border-2 border-dashed border-gray-900 bg-orange-300" />
+                ⚠ Dưới 18 giờ hợp lệ
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="ml-1 h-3 w-3 shrink-0 rounded-full border border-gray-600 bg-white" />
+                Không có số đo
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -51,8 +65,17 @@ function CellPanel({
   feature, model, date, range, value, comparison, loading, stationRequest, selectedStation, onStation, onClose,
 }) {
   const { grid_id, centroid_lon, centroid_lat } = feature.properties
+  const panelRef = useRef(null)
+  const singleMonth = Boolean(range.min && range.max && range.min.slice(0, 7) === range.max.slice(0, 7))
   const [period, setPeriod] = useState('year')
-  const [start, end] = yearWindow(date, range.min, range.max, period)
+  const effectivePeriod = singleMonth ? 'month' : period
+  const [start, end] = yearWindow(date, range.min, range.max, effectivePeriod)
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) {
+      panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+  }, [grid_id])
   const gridPath = `/api/grids/${encodeURIComponent(grid_id)}`
   const history = useGet(
     comparison ? null :
@@ -78,7 +101,7 @@ function CellPanel({
   const duplicateName = historyStation && stationOptions.filter(([, s]) => s.station_name === historyStation.station_name).length > 1
 
   return (
-    <aside className="w-full shrink-0 border-t border-gray-200 bg-white p-4 md:w-96 md:overflow-y-auto md:border-t-0 md:border-l">
+    <aside ref={panelRef} className="w-full shrink-0 border-t border-gray-200 bg-white p-4 md:w-96 md:overflow-y-auto md:border-t-0 md:border-l">
       <div className="flex items-start justify-between">
         <div>
           <h2 className="font-semibold break-all">{grid_id}</h2>
@@ -138,17 +161,28 @@ function CellPanel({
       {stations.length > 0 && (
         <section className="mt-3 rounded border border-gray-200 p-2">
           <p className="text-xs font-medium">Quan trắc tại trạm trong ô (số đo thực)</p>
-          {stations.map((s) => (
-            <p key={s.station_id} className="mt-1 text-sm">
-              {s.station_name}:{' '}
-              {s.has_observation ? <b>{fmt(s.pm25_observed)} µg/m³</b> : 'không có số đo'}
-              {s.has_observation && !s.is_valid_day && (
-                <span className="block text-xs text-amber-700">
-                  ⚠ Dưới 18 giờ hợp lệ, không đạt chuẩn thống kê ngày
-                </span>
-              )}
-            </p>
-          ))}
+          <ul className="mt-1.5 space-y-2">
+            {stations.map((s) => (
+              <li key={s.station_id} className="text-sm">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="min-w-0 font-medium">{s.station_name}</span>
+                  <span className="shrink-0 tabular-nums">
+                    {s.has_observation ? <b>{fmt(s.pm25_observed)} µg/m³</b> : (
+                      <span className="text-gray-500">không có số đo</span>
+                    )}
+                  </span>
+                </div>
+                {s.has_observation && (
+                  <p className="text-xs text-gray-600">
+                    Số giờ hợp lệ: {s.pm25_valid_hours ?? '—'}/24
+                    {!s.is_valid_day && (
+                      <span className="text-amber-700"> · ⚠ Dưới 18 giờ, không đạt chuẩn ngày</span>
+                    )}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 
@@ -160,9 +194,14 @@ function CellPanel({
           <div className="mb-2 flex flex-wrap gap-2">
             <label className="flex flex-col gap-1 text-xs text-gray-600">
               Khoảng thời gian
-              <select className={control} value={period} onChange={(e) => setPeriod(e.target.value)}>
+              <select
+                className={control}
+                value={effectivePeriod}
+                disabled={singleMonth}
+                onChange={(e) => setPeriod(e.target.value)}
+              >
                 <option value="month">Tháng đang xem</option>
-                <option value="year">Năm đang xem</option>
+                {!singleMonth && <option value="year">Năm đang xem</option>}
               </select>
             </label>
             {historyStation && (
@@ -353,7 +392,13 @@ export default function App() {
       )}
 
       <main className="flex flex-1 flex-col md:min-h-0 md:flex-row">
-        <div className="relative h-[65vh] shrink-0 md:h-auto md:min-h-0 md:flex-1 md:shrink">
+        <div
+          className={
+            cell
+              ? 'relative h-[60vh] shrink-0 md:h-auto md:min-h-0 md:flex-1 md:shrink'
+              : 'relative min-h-[60vh] flex-1 md:min-h-0'
+          }
+        >
           <MapView
             geojson={grids.data}
             values={values}

@@ -130,20 +130,20 @@ export default function HistoryChart({ series, observed = [], date }) {
       <details className="mt-2 text-xs">
         <summary className="cursor-pointer text-gray-600">Xem bảng số liệu</summary>
         <div className="mt-1 max-h-48 overflow-y-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="text-left text-gray-500">
-                <th className="font-medium">Ngày</th>
-                <th className="text-right font-medium">Ước tính (µg/m³)</th>
-                {observed.length > 0 && <th className="text-right font-medium">Số đo (µg/m³)</th>}
+          <table className="w-full border-collapse">
+            <thead className="sticky top-0 bg-white">
+              <tr className="border-b border-gray-200 text-left text-gray-500">
+                <th className="py-1 font-medium">Ngày</th>
+                <th className="py-1 text-right font-medium">Ước tính (µg/m³)</th>
+                {observed.length > 0 && <th className="py-1 text-right font-medium">Số đo (µg/m³)</th>}
               </tr>
             </thead>
             <tbody>
               {points.map((p) => (
-                <tr key={p.date}>
-                  <td>{fmtDate(p.date)}</td>
-                  <td className="text-right tabular-nums">{fmt(p.pm25_pred)}</td>
-                  {observed.length > 0 && <td className="text-right tabular-nums">{fmt(p.pm25_observed)}</td>}
+                <tr key={p.date} className="border-b border-gray-100">
+                  <td className="py-0.5">{fmtDate(p.date)}</td>
+                  <td className="py-0.5 text-right tabular-nums">{fmt(p.pm25_pred)}</td>
+                  {observed.length > 0 && <td className="py-0.5 text-right tabular-nums">{fmt(p.pm25_observed)}</td>}
                 </tr>
               ))}
             </tbody>
