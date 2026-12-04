@@ -12,6 +12,7 @@ __pycache__/
 .env.*
 !.env.example
 .venv/
+.venv-eda/
 env/
 venv/
 

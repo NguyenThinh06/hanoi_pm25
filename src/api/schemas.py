@@ -144,6 +144,20 @@ class Station(Schema):
     has_observation: bool
 
 
+class ObservationValue(Schema):
+    station_id: str
+    station_name: str
+    date: date
+    pm25_observed: Concentration
+
+
+class ObservationsResponse(ListResponse[ObservationValue]):
+    grid_id: str
+    start: date
+    end: date
+    unit: Literal["µg/m³"] = "µg/m³"
+
+
 class StationsResponse(ListResponse[Station]):
     date: date
     unit: Literal["µg/m³"] = "µg/m³"

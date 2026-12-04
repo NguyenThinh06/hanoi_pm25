@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import L from 'leaflet'
-import { NO_DATA, colorFor, fmt } from './lib.js'
+import { NO_DATA, colorFor, differenceColor, fmt, fmtDifference } from './lib.js'
 
 const esc = (s) => {
   const el = document.createElement('span')
@@ -19,7 +19,14 @@ function stationStyle(s) {
     : { pane, radius: 7, color: '#111827', weight: 2, dashArray: '3 3', fillColor, fillOpacity: 1 }
 }
 
-function stationPopup(s, estimate) {
+function stationTooltip(s) {
+  const measured = s.has_observation && s.pm25_observed != null
+  if (!measured) return `<b>${esc(s.station_name)}</b><br>Không có số đo trong ngày`
+  const warn = !s.is_valid_day ? ' · ⚠ dưới 18 giờ' : ''
+  return `<b>${esc(s.station_name)}</b><br>Số đo thực: <b>${fmt(s.pm25_observed)} µg/m³</b>${warn}`
+}
+
+function stationPopup(s, estimate, comparing) {
   const measured = s.has_observation && s.pm25_observed != null
   const measuredHtml = measured
     ? `<b>${fmt(s.pm25_observed)} µg/m³</b><br>Số giờ hợp lệ: ${s.pm25_valid_hours ?? '—'}/24`
@@ -28,19 +35,19 @@ function stationPopup(s, estimate) {
     measured && !s.is_valid_day
       ? '<br><span style="color:#b45309">⚠ Dưới 18 giờ hợp lệ, không đạt chuẩn thống kê ngày</span>'
       : ''
-  const estimateHtml = s.grid_id
+  const estimateHtml = s.grid_id && !comparing
     ? `<br><br>Ước tính mô hình cho ô 1 km chứa trạm:<br><b>${fmt(estimate)} µg/m³</b>`
     : ''
   return `<b>${esc(s.station_name)}</b><br><br>Quan trắc tại trạm (số đo thực):<br>${measuredHtml}${warn}${estimateHtml}`
 }
 
-export default function MapView({ geojson, values, stations, selectedId, onSelect }) {
+export default function MapView({ geojson, values, stations, selectedId, onSelect, comparing }) {
   const elRef = useRef(null)
   const mapRef = useRef(null)
   const gridRef = useRef(null)
   const stationsRef = useRef(null)
   const latest = useRef()
-  latest.current = { values, onSelect }
+  latest.current = { values, onSelect, comparing }
 
   useEffect(() => {
     const map = L.map(elRef.current).setView([21.03, 105.75], 10)
@@ -49,7 +56,7 @@ export default function MapView({ geojson, values, stations, selectedId, onSelec
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap contributors',
     }).addTo(map)
-    // pointerEvents none: lớp SVG của trạm không được chặn click xuống canvas lưới.
+    // Chỉ các điểm trạm nhận click, các vùng còn lại vẫn chọn được ô lưới.
     const pane = map.createPane('stations')
     pane.style.zIndex = 450
     pane.style.pointerEvents = 'none'
@@ -71,7 +78,12 @@ export default function MapView({ geojson, values, stations, selectedId, onSelec
       onEachFeature: (f, layer) => layer.on('click', () => latest.current.onSelect(f)),
     })
       .bindTooltip(
-        (l) => `Ước tính: <b>${fmt(latest.current.values.get(l.feature.properties.grid_id))} µg/m³</b>`,
+        (layer) => {
+          const value = latest.current.values.get(layer.feature.properties.grid_id)
+          return latest.current.comparing
+            ? `Baseline 2 − Baseline 1: <b>${fmtDifference(value)} µg/m³</b>`
+            : `Ước tính: <b>${fmt(value)} µg/m³</b>`
+        },
         { sticky: true },
       )
       .addTo(mapRef.current)
@@ -88,7 +100,7 @@ export default function MapView({ geojson, values, stations, selectedId, onSelec
     gridRef.current.setStyle((f) => {
       const selected = f.properties.grid_id === selectedId
       return {
-        fillColor: colorFor(values.get(f.properties.grid_id)),
+        fillColor: (comparing ? differenceColor : colorFor)(values.get(f.properties.grid_id)),
         weight: selected ? 2.5 : 0,
         color: '#111827',
       }
@@ -96,19 +108,25 @@ export default function MapView({ geojson, values, stations, selectedId, onSelec
     gridRef.current.eachLayer((l) => {
       if (l.feature.properties.grid_id === selectedId) l.bringToFront()
     })
-    gridRef.current.getTooltip()?.update() // tooltip đang mở không được giữ giá trị ngày cũ
-  }, [geojson, values, selectedId])
+    gridRef.current.getTooltip()?.update()
+  }, [geojson, values, selectedId, comparing])
 
   useEffect(() => {
     const group = stationsRef.current
     group.clearLayers()
+    const cellById = new Map((geojson?.features ?? []).map((feature) => [feature.properties.grid_id, feature]))
     for (const s of stations ?? []) {
-      L.circleMarker([s.latitude, s.longitude], stationStyle(s))
-        .bindTooltip(`Trạm: ${esc(s.station_name)}`)
-        .bindPopup(stationPopup(s, values.get(s.grid_id)))
-        .addTo(group)
+      const feature = cellById.get(s.grid_id)
+      const marker = L.circleMarker([s.latitude, s.longitude], { ...stationStyle(s), bubblingMouseEvents: false })
+        .on('click', () => {
+          if (feature) latest.current.onSelect(feature, { station_id: s.station_id, station_name: s.station_name })
+        })
+        .bindTooltip(stationTooltip(s))
+      if (!feature) marker.bindPopup(stationPopup(s, values.get(s.grid_id), comparing))
+      marker.addTo(group)
+      marker.getElement().style.pointerEvents = 'auto'
     }
-  }, [stations, values])
+  }, [geojson, stations, values, comparing])
 
-  return <div ref={elRef} className="isolate h-full w-full" aria-label="Bản đồ lưới PM2.5 Hà Nội" />
+  return <div ref={elRef} className="absolute inset-0 isolate" aria-label="Bản đồ lưới PM2.5 Hà Nội" />
 }

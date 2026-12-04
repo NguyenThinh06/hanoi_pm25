@@ -134,7 +134,7 @@ Qua phân tích bảng `stg_satellite_daily.parquet`, tỷ lệ khuyết dữ li
 ### ❓ Câu hỏi 1: Nồng độ PM2.5 tại Hà Nội có sự khác biệt rõ rệt theo mùa và theo tháng không?
 - **Phương pháp:** Tính toán phân vị và vẽ phân bố boxplot theo 12 tháng.
 - **Bằng chứng thực nghiệm:** Nồng độ tháng 12 đạt đỉnh cao nhất (trung bình $58,3\ \mu\text{g/m}^3$), trong khi tháng 7 có nồng độ thấp nhất (trung bình $20,1\ \mu\text{g/m}^3$). Sự chênh lệch giữa tháng cao điểm và thấp điểm lên tới gần 3 lần.
-- **Kết luận:** Biến thiên theo thời gian là yếu tố chi phối mạnh mẽ nhất. Mô hình bắt buộc phải có các đặc trưng lịch (`month`, `day_of_year`, hàm sin/cos chu kỳ năm) để bắt được quy luật mùa.
+- **Kết luận:** Biến thiên theo tháng là lý do đưa các đặc trưng lịch như `month` và `day_of_year` vào mô hình.
 
 ### ❓ Câu hỏi 2: PM2.5 liên hệ như thế nào với các yếu tố khí tượng (độ cao lớp biên, lượng mưa, gió)?
 - **Phương pháp:** Ma trận tương quan phi tham số Spearman ($\rho$) trên 7.290 mẫu.
@@ -158,14 +158,20 @@ Qua phân tích bảng `stg_satellite_daily.parquet`, tỷ lệ khuyết dữ li
 - **Phương pháp:** So sánh hiệu năng của mô hình khi đánh giá bằng `Random KFold` (chia ngẫu nhiên theo dòng) và `Spatial GroupKFold` (chia cô lập toàn bộ chuỗi ngày của từng ô lưới trạm).
 - **Bằng chứng thực nghiệm:**
 
-| Chiến lược kiểm thử | Mô hình | MAE ($\mu\text{g/m}^3$) | RMSE ($\mu\text{g/m}^3$) | $R^2$ | Đánh giá hiện tượng |
-| :--- | :--- | :---: | :---: | :---: | :--- |
-| **Random KFold (5-Fold)** | Baseline 1 | 6,62 | 10,37 | **0,8382** | **Rò rỉ không gian:** Mô hình "nhìn trộm" ngày đo từ trạm lân cận. |
-| **Random KFold (5-Fold)** | Baseline 2 | 6,77 | 10,65 | **0,8293** | Điểm số đẹp nhân tạo, không phản ánh năng lực ngoại suy. |
-| **Spatial GroupKFold (5-Fold)** | Baseline 1 | 11,60 | 16,79 | **0,5452** | **Đánh giá trung thực:** Đo lường sai số tại ô hoàn toàn giấu trạm. |
-| **Spatial GroupKFold (5-Fold)** | Baseline 2 | 11,05 | 15,95 | **0,5894** | Phản ánh đúng năng lực phục vụ 3.580 ô không có trạm. |
+<!-- evaluation-summary:start -->
+| Phương pháp | Mô hình | Số mẫu | MAE (µg/m³) | RMSE (µg/m³) | R² |
+| --- | --- | --- | --- | --- | --- |
+| Spatial GroupKFold | Baseline 1 | 7.290 | 11,5955 | 16,7911 | 0,5452 |
+| Spatial GroupKFold | Baseline 2 | 7.290 | 11,0451 | 15,9541 | 0,5894 |
+| Random KFold | Baseline 1 | 7.290 | 6,7710 | 10,2885 | 0,8293 |
+| Random KFold | Baseline 2 | 7.290 | 6,6247 | 10,0164 | 0,8382 |
+| Temporal Split (2026) | Baseline 1 | 1.010 | 11,1443 | 16,2301 | 0,5770 |
+| Temporal Split (2026) | Baseline 2 | 1.010 | 11,0847 | 15,9539 | 0,5913 |
 
-- **Kết luận quan trọng:** Đánh giá bằng `Random KFold` dẫn đến kết luận sai lầm về độ chính xác do hiện tượng tự tương quan không gian (spatial autocorrelation). `Spatial GroupKFold` mới là thước đo khoa học trung thực cho bài toán ước tính ô lưới.
+Xem [bảng số liệu lưu trong repo](../docs/evaluation_summary.json).
+<!-- evaluation-summary:end -->
+
+- **Diễn giải:** Random KFold cho phép các ngày của cùng một ô xuất hiện ở cả hai tập. Giữ riêng từng ô giúp đánh giá ngoại suy không gian. Phép thử có vùng đệm kiểm tra độ nhạy khi các ô gần nhau bị loại khỏi tập huấn luyện.
 
 ---
 
@@ -176,9 +182,9 @@ Mô hình sử dụng danh sách đặc trưng có nguồn gốc minh bạch, ch
 ```mermaid
 graph LR
     subgraph Feat["34 Đặc trưng Đầu vào (Baseline 2)"]
-        F1["Lịch & Chu kỳ (6 biến)\nyear, month, day_of_week, sin/cos..."]
+        F1["Lịch (5 biến)\nyear, month, day_of_week, day_of_year, is_weekend"]
         F2["Không gian (2 biến)\neasting_m, northing_m (EPSG:3405)"]
-        F3["Khí tượng ERA5 (19 biến)\nNhiệt độ, ẩm, mưa, gió, BLH, cờ thiếu"]
+        F3["Khí tượng ERA5 (20 biến)\nNhiệt độ, ẩm, mưa, gió, BLH, cờ thiếu"]
         F4["Vệ tinh Viễn thám (7 biến)\nAOD 0.47, NO2, CO, O3, SO2, Nightlight, cờ thiếu"]
     end
     F1 & F2 & F3 --> B1["Baseline 1 (27 đặc trưng)"]
@@ -187,7 +193,7 @@ graph LR
 
 ### Các biến chủ động BỊ LOẠI BỎ và lý do:
 1. **Các biến tương lai / Lead features:** Bị loại bỏ vì vi phạm nguyên tắc nhân quả (data leakage).
-2. **Số đo trạm lân cận (Station spatial lag / IDW từ trạm):** Bị loại bỏ ở giai đoạn mô hình hóa vì ở 3.580 ô lưới ngoại thành, không có trạm nào khả dụng để tính độ trễ không gian trong điều kiện vận hành thực tế.
+2. **Số đo trạm lân cận (Station spatial lag / IDW từ trạm):** Bị loại bỏ ở giai đoạn mô hình hóa vì ở 3.580 ô lưới, tập nghiên cứu thiếu ngày đo PM2.5 tại chỗ đạt chuẩn.
 3. **Các kênh viễn thám thô chưa qua hiệu chỉnh khí quyển:** Bị loại bỏ để giảm nhiễu.
 
 ---
@@ -201,10 +207,7 @@ Dự án chọn thuật toán **Gradient Boosted Decision Trees (XGBoost)** vì:
 - Khả năng kiểm soát overfitting tốt qua siêu tham số regularization (`reg_alpha`, `reg_lambda`, `subsample`).
 
 ### 8.2. Cấu hình siêu tham số cố định
-Để đảm bảo tính so sánh công bằng và tái lập hoàn toàn:
-- `n_estimators = 300`, `learning_rate = 0.05`, `max_depth = 6`.
-- `subsample = 0.8`, `colsample_bytree = 0.8`.
-- `random_state = 42`.
+Metadata của mô hình triển khai ghi `n_estimators=500`, `learning_rate=0.05`, `max_depth=6`, `subsample=0.8`, `colsample_bytree=0.8` và seed `42`. Xem [báo cáo mô hình](model_report.md) về nguồn của kết quả lịch sử.
 - **Chính sách hậu xử lý:** Cắt ngưỡng dưới $\ge 0,0\ \mu\text{g/m}^3$ (do nồng độ bụi không thể âm về mặt vật lý).
 
 ---
@@ -213,22 +216,7 @@ Dự án chọn thuật toán **Gradient Boosted Decision Trees (XGBoost)** vì:
 
 ### 9.1. So sánh chi tiết 3 phương pháp kiểm định
 
-```mermaid
-pie title Phân bổ mức độ sai số MAE theo không gian (Spatial CV)
-    "Sai số tốt (< 8 µg/m³)" : 30
-    "Sai số chấp nhận được (8 - 14 µg/m³)" : 50
-    "Sai số cao (> 14 µg/m³)" : 20
-```
-
-1. **Spatial GroupKFold (Đánh giá chính - Ngoại suy không gian):**
-   - Đánh giá khả năng dự đoán tại một ô lưới mới hoàn toàn không có trạm đo.
-   - **Baseline 2 đạt MAE $11,05\ \mu\text{g/m}^3$, $R^2 = 0,5894$**, cải thiện tốt hơn Baseline 1 ($11,60\ \mu\text{g/m}^3$, $R^2 = 0,5452$).
-2. **Temporal Split (Đánh giá ngoại suy thời gian trên năm 2026):**
-   - Tập Train: 2021–2025 (6.280 mẫu). Tập Test: 9 tháng đầu năm 2026 (1.010 mẫu).
-   - Baseline 2 đạt $\text{MAE} = 11,08\ \mu\text{g/m}^3$, $R^2 = 0,5367$.
-   - Khi có ảnh vệ tinh AOD rõ nét, Baseline 2 vượt trội với $\text{MAE} = 17,16\ \mu\text{g/m}^3$ so với $19,53\ \mu\text{g/m}^3$ của Baseline 1.
-3. **Random KFold (Tham chiếu):**
-   - Cho thấy mức độ lạc quan ($R^2 \approx 0,83$) khi có rò rỉ thông tin không-thời gian.
+Bảng ở mục 6 dùng cùng số liệu đã công bố với README và báo cáo mô hình. Spatial GroupKFold đo sai số trên các ô được giữ riêng trong tập kiểm thử. Temporal Split tách 6.280 mẫu của giai đoạn 2021–2025 và 1.010 mẫu của 9 tháng đầu năm 2026. Nhóm có AOD trong tập 2026 chỉ có 74 mẫu, nên cần đọc mức cải thiện cùng với kích thước nhóm.
 
 ### 9.2. Ý nghĩa thực tế của sai số $\text{MAE} \approx 11\ \mu\text{g/m}^3$
 Nồng độ trung bình của tập dữ liệu là $37,68\ \mu\text{g/m}^3$. Sai số tuyệt đối trung bình $11,05\ \mu\text{g/m}^3$ tương ứng với sai số phần trăm tương đối khoảng **$29\%$**. Đây là mức sai số hoàn toàn phù hợp với thực tế nghiên cứu mô hình hóa ô nhiễm không khí đô thị bằng viễn thám và tái phân tích tại các nước đang phát triển (vốn thường dao động từ $25 - 35\%$).

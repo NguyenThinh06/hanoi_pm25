@@ -28,13 +28,23 @@ export function useGet(path) {
       return
     }
     const ctrl = new AbortController()
-    setState((s) => ({ data: s.data, loading: true }))
+    setState((s) => ({ data: s.data, dataPath: s.dataPath, requestPath: path, loading: true }))
     getJson(path, ctrl.signal).then(
-      (data) => setState({ data }),
-      (e) => e.name !== 'AbortError' && setState({ error: e.message }),
+      (data) => {
+        if (!ctrl.signal.aborted) setState({ data, dataPath: path, requestPath: path })
+      },
+      (e) => {
+        if (!ctrl.signal.aborted) setState({ error: e.message, requestPath: path })
+      },
     )
     return () => ctrl.abort()
   }, [path, attempt])
 
-  return { ...state, retry: () => setAttempt((n) => n + 1) }
+  return {
+    data: state.data,
+    currentData: path && state.dataPath === path ? state.data : undefined,
+    loading: Boolean(path && (state.requestPath !== path || state.loading)),
+    error: path && state.requestPath === path ? state.error : undefined,
+    retry: () => setAttempt((n) => n + 1),
+  }
 }

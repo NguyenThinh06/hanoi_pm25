@@ -10,9 +10,10 @@
 
 ### 1.2. Vấn đề thực tế trong giám sát chất lượng không khí
 Hà Nội có diện tích tự nhiên khoảng $3.359\text{ km}^2$, được hệ thống chuẩn hóa của dự án chia thành **3.610 ô lưới $1\text{ km} \times 1\text{ km}$** (`EPSG:3405` / `EPSG:4326`). Tuy nhiên, việc theo dõi nồng độ bụi mịn $\text{PM}_{2.5}$ mặt đất đối mặt với rào cản lớn về chi phí đầu tư và bảo trì trạm quan trắc chuẩn (reference grade):
-- **Độ bao phủ trạm rất thưa thớt:** Trong giai đoạn 01/01/2021 – 30/09/2026 (2.099 ngày), toàn thành phố chỉ có tổng cộng **43 trạm đo** xuất hiện trong danh mục quan trắc (OpenAQ v3), phân bổ trên **38 ô lưới**.
-- **Chất lượng dữ liệu không đồng đều:** Sau khi áp dụng quy chuẩn kiểm soát chất lượng (QC) ngày hợp lệ ($\ge 18/24$ giờ đo hợp lệ mỗi ngày), tập dữ liệu huấn luyện thực tế chỉ có **7.290 dòng trạm–ngày hợp lệ**, thu nhận từ **32 trạm** nằm trên **30 ô lưới**.
-- **Khoảng trống không gian khổng lồ:** Có tới **3.580 / 3.610 ô lưới ($\approx 99,17\%$) hoàn toàn không có trạm quan trắc mặt đất**. Phần lớn các khu vực ngoại thành, vùng đệm sinh thái, hành lang giao thông huyết mạch và các khu công nghiệp vệ tinh không có chuỗi số liệu giám sát liên tục.
+- **Vị trí trạm:** Danh mục OpenAQ có **43 trạm trong ranh giới**, phân bố trên **38 ô**.
+- **Quan trắc PM2.5:** Có **39 trạm trên 36 ô** với ít nhất một số đo ngày trước bước lọc theo số giờ hợp lệ.
+- **Dữ liệu đạt chuẩn:** Sau bước lọc ngày có ít nhất 18 giờ hợp lệ, còn **7.290 dòng trạm–ngày từ 32 trạm trên 30 ô**. Có **3.580/3.610 ô** thiếu ngày đo PM2.5 đạt chuẩn, tương đương **99,17% số ô lưới**.
+
 
 ### 1.3. Phân biệt rõ các khái niệm (Tránh ngộ nhận phạm vi)
 Để bảo đảm tính trung thực khoa học, hệ thống phân định rạch ròi 3 khái niệm:
@@ -156,10 +157,8 @@ graph TD
 - **Lý do đặt câu hỏi:** Kiểm chứng hiện tượng rò rỉ dữ liệu không gian (spatial leakage) — một lỗi kinh điển trong các đồ án học máy trên dữ liệu không gian.
 - **Biến sử dụng:** Kết quả chạy 5-Fold `Random KFold` so với 5-Fold `Spatial GroupKFold` của cả 2 baseline.
 - **Phương pháp phân tích:** So sánh sự sụt giảm hiệu năng giữa 2 chiến lược chia tập.
-- **Kết quả thực tế đã xác minh:**
-  - Khi chia ngẫu nhiên theo dòng (**Random KFold**): Mô hình đạt chỉ số "đẹp nhân tạo" với $\text{MAE} \approx 6,6 - 6,7\ \mu\text{g/m}^3$ và $R^2 \approx 0,83 - 0,84$.
-  - Khi chia cô lập theo ô lưới (**Spatial GroupKFold**): $\text{MAE}$ thực tế tăng lên **$11,0 - 11,6\ \mu\text{g/m}^3$** và $R^2$ sụt giảm về **$0,55 - 0,59$**.
-- **Kết luận khoa học quan trọng:** Random KFold làm rò rỉ thông tin vì trong cùng một ngày, trạm A và trạm B cách nhau vài km có nồng độ tương đồng nhau. Nếu trạm A ở tập Train và trạm B ở tập Test, mô hình chỉ đơn thuần "nhớ" ngày hôm đó thay vì học được quy luật không gian. **Spatial GroupKFold mới là thước đo trung thực nhất phản ánh năng lực ước tính tại 3.580 ô không có trạm đo!**
+- **Kết quả đã công bố:** Sai số tăng đối với cả hai mô hình khi giữ riêng từng ô lưới bằng Spatial GroupKFold. [Bảng MAE, RMSE và R²](../archive/model_report.md#41-tổng-hợp-so-sánh-hai-baseline-trên-ba-phương-pháp-đánh-giá)
+- **Diễn giải:** Random KFold có thể phân các ngày ở cùng ô vào cả tập huấn luyện lẫn kiểm thử. Spatial GroupKFold loại bỏ sự trùng lặp theo ô. Phép đánh giá có vùng đệm còn kiểm tra độ nhạy khi các ô huấn luyện gần ô kiểm thử bị loại bỏ.
 
 ---
 

@@ -89,3 +89,15 @@ class Repository:
                WHERE s.is_boundary = TRUE ORDER BY s.station_id""",
             (day,),
         ).fetchall()
+
+    def observations(self, grid_id: str, start: date, end: date) -> list[dict]:
+        return self.connection.execute(
+            """SELECT s.station_id, s.station_name, o.date, o.pm25_observed
+               FROM stations s
+               JOIN station_daily_observations o USING (station_id)
+               WHERE s.grid_id = %s AND s.is_boundary = TRUE
+                 AND o.date BETWEEN %s AND %s
+                 AND o.is_valid_day AND o.pm25_valid_hours >= 18 AND o.pm25_observed IS NOT NULL
+               ORDER BY s.station_name, s.station_id, o.date""",
+            (grid_id, start, end),
+        ).fetchall()

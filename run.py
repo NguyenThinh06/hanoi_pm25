@@ -10,6 +10,8 @@ Các lệnh chính:
   python run.py marts            -> ghép bảng mart lưới và mart huấn luyện vào data/marts/
   python run.py build            -> chạy trọn bộ dims -> staging -> facts -> marts
   python run.py evaluate         -> chạy 3 phép đánh giá (Spatial GroupKFold, Random KFold, Temporal Split)
+  python run.py evaluate-spatial -> so sánh Ridge/XGBoost và đo độ nhạy với vùng đệm không gian
+  python run.py research-report  -> tạo bảng độ phủ, kết quả kiểm thử và biểu đồ từ dữ liệu gốc
   python run.py train-final      -> huấn luyện & lưu 2 model cuối trên toàn bộ dữ liệu hợp lệ vào outputs/models/
   python run.py train            -> chạy trọn bộ evaluate + train-final (kèm --estimate-grid nếu ước tính lưới)
   python run.py predict          -> sinh dự đoán hồi cứu PM2.5 trên toàn lưới từ hai model đã lưu
@@ -21,6 +23,7 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -77,6 +80,19 @@ def main() -> None:
     p_eval.add_argument("--folds", type=int, default=5, help="Số fold CV (mặc định: 5)")
     p_eval.add_argument("--seed", type=int, default=42, help="Random seed chuẩn (mặc định: 42)")
     p_eval.add_argument("--all-days", action="store_true", help="Dùng cả ngày có < 18 giờ hợp lệ")
+
+    p_spatial = sub.add_parser("evaluate-spatial", help="So sánh Ridge và XGBoost với và không có vùng đệm")
+    p_spatial.add_argument("--train-path", type=Path, help="Đường dẫn mart huấn luyện Parquet")
+    p_spatial.add_argument("--output-dir", type=Path, help="Thư mục ghi metrics.json và predictions.parquet")
+    p_spatial.add_argument("--folds", type=int, default=5)
+    p_spatial.add_argument("--seed", type=int, default=42)
+    p_spatial.add_argument("--buffer-km", type=float, default=5.0, help="Bán kính vùng đệm theo km")
+    p_spatial.add_argument("--all-days", action="store_true", help="Dùng cả ngày có < 18 giờ hợp lệ")
+
+    p_report = sub.add_parser("research-report", help="Chạy lại đánh giá và tạo báo cáo từ dữ liệu nghiên cứu")
+    p_report.add_argument("--data-dir", type=Path, help="Thư mục chứa các bảng core và marts")
+    p_report.add_argument("--output-dir", type=Path, help="Thư mục lưu các lần chạy")
+    p_report.add_argument("--buffer-km", type=float, default=5.0, help="Bán kính vùng đệm của lượt thứ hai")
 
     p_tf = sub.add_parser(
         "train-final",
@@ -213,6 +229,35 @@ def main() -> None:
             methods=methods,
         )
 
+    elif args.cmd == "evaluate-spatial":
+        from src.common.config import MART_STATION_TRAINING, OUTPUTS
+        from src.models.spatial_sensitivity import evaluate_spatial_sensitivity
+
+        output_dir = args.output_dir or OUTPUTS / "evaluation" / "spatial_sensitivity"
+        try:
+            metrics = evaluate_spatial_sensitivity(
+                train_path=args.train_path or MART_STATION_TRAINING,
+                output_dir=output_dir,
+                n_splits=args.folds,
+                seed=args.seed,
+                buffer_km=args.buffer_km,
+                valid_days_only=not args.all_days,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            p_spatial.exit(2, f"{exc}\n")
+        print(f"{metrics['run_id']}: {output_dir / 'metrics.json'}")
+
+    elif args.cmd == "research-report":
+        from notebooks.research_report import build_report
+        from src.common.config import DATA, OUTPUTS
+
+        try:
+            report = build_report(args.data_dir or DATA, args.output_dir or OUTPUTS / "research_report",
+                                  buffer_km=args.buffer_km)
+        except (FileNotFoundError, ValueError) as exc:
+            p_report.exit(2, f"{exc}\n")
+        print(report)
+
     elif args.cmd == "train-final":
         from src.common.config import MART_GRID_DAILY, OUTPUTS
         from src.models.train_baselines import estimate_full_grid, train_final_models
@@ -256,7 +301,11 @@ def main() -> None:
         )
 
     elif args.cmd == "lint":
-        cmd = [py, "-m", "ruff", "check", "src", "tests", "scripts", "run.py"]
+        cmd = [
+            py, "-m", "ruff", "check", "src", "tests", "scripts", "run.py",
+            "notebooks/make_sample_data.py", "notebooks/eda_charts.py",
+            "notebooks/station_coverage.py", "notebooks/plot_spatial_errors.py", "notebooks/research_report.py",
+        ]
         if args.fix:
             cmd.append("--fix")
         _exec(cmd)

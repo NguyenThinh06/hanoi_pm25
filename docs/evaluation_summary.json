@@ -1,0 +1,30 @@
+{
+  "source": "bảng 4.1 trong báo cáo mô hình trước khi đồng bộ",
+  "verification": "Gói bàn giao có mã các lần đánh giá trong metadata, nhưng không chứa metrics.json để xác nhận các số dưới đây được sinh từ đúng các lần chạy đó.",
+  "methods": [
+    {
+      "method": "spatial_groupkfold",
+      "label": "Spatial GroupKFold",
+      "related_run_id": "eval_spatial_groupkfold_s42_20261103T101318Z",
+      "n_samples": 7290,
+      "baseline1": {"mae": 11.5955, "rmse": 16.7911, "r2": 0.5452, "mape_pct": 36.18, "macro_mae": 11.1494},
+      "baseline2": {"mae": 11.0451, "rmse": 15.9541, "r2": 0.5894, "mape_pct": 34.92, "macro_mae": 10.6515}
+    },
+    {
+      "method": "random_kfold",
+      "label": "Random KFold",
+      "related_run_id": "eval_random_kfold_s42_20261103T101339Z",
+      "n_samples": 7290,
+      "baseline1": {"mae": 6.7710, "rmse": 10.2885, "r2": 0.8293, "mape_pct": 22.24, "macro_mae": 6.7862},
+      "baseline2": {"mae": 6.6247, "rmse": 10.0164, "r2": 0.8382, "mape_pct": 21.51, "macro_mae": 6.5996}
+    },
+    {
+      "method": "temporal_split",
+      "label": "Temporal Split (2026)",
+      "related_run_id": "eval_temporal_split_s42_20261103T101359Z",
+      "n_samples": 1010,
+      "baseline1": {"mae": 11.1443, "rmse": 16.2301, "r2": 0.5770, "mape_pct": 28.08, "macro_mae": 11.0592},
+      "baseline2": {"mae": 11.0847, "rmse": 15.9539, "r2": 0.5913, "mape_pct": 28.89, "macro_mae": 11.2321}
+    }
+  ]
+}

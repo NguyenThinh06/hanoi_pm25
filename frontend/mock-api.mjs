@@ -47,6 +47,25 @@ const invalid = (message) => fail(422, 'INVALID_REQUEST', message)
 const noModel = fail(404, 'MODEL_NOT_FOUND', 'Không tìm thấy mô hình.')
 const hasModel = (id) => id === B1 || id === B2
 
+function stationValues(date) {
+  return rawStations.map((s, i) => {
+    const kind = i % 10 === 0 ? 'missing' : i % 6 === 0 ? 'partial' : 'valid'
+    const missing = kind === 'missing'
+    const c = cellMap.get(s.grid_id) ?? { lon: s.longitude, lat: s.latitude }
+    return {
+      station_id: s.station_id,
+      station_name: s.station_name,
+      grid_id: s.grid_id,
+      longitude: s.longitude,
+      latitude: s.latitude,
+      pm25_observed: missing ? null : pm25(c, date, B1) * (0.85 + 0.3 * noise(i * 7)),
+      pm25_valid_hours: missing ? 0 : kind === 'partial' ? 12 : 24,
+      is_valid_day: kind === 'valid',
+      has_observation: !missing,
+    }
+  })
+}
+
 function route(path, q) {
   const model_id = q.get('model_id')
   if (path === '/health') return { body: { status: 'ok', database: 'ready' } }
@@ -77,25 +96,24 @@ function route(path, q) {
     const data = dates.filter((d) => d >= start && d <= end).map((date) => ({ date, pm25_pred: pm25(c, date, model_id) }))
     return { body: { grid_id, model_id, start, end, unit: 'µg/m³', count: data.length, data } }
   }
+  const observations = path.match(/^\/api\/grids\/([^/]+)\/observations$/)
+  if (observations) {
+    const grid_id = decodeURIComponent(observations[1])
+    const [start, end] = [q.get('start'), q.get('end')]
+    if (badDate(start) || badDate(end) || end < start || (Date.parse(end) - Date.parse(start)) / DAY + 1 > 366) {
+      return invalid('Khoảng ngày không hợp lệ.')
+    }
+    if (!cellMap.has(grid_id)) return fail(404, 'GRID_NOT_FOUND', 'Không tìm thấy ô lưới.')
+    const data = dates.filter((date) => date >= start && date <= end).flatMap((date) =>
+      stationValues(date).filter((s) => s.grid_id === grid_id && s.is_valid_day)
+        .map(({ station_id, station_name, pm25_observed }) => ({ station_id, station_name, pm25_observed, date })),
+    )
+    return { body: { grid_id, start, end, unit: 'µg/m³', count: data.length, data } }
+  }
   if (path === '/api/stations') {
     const date = q.get('date')
     if (badDate(date)) return invalid('Ngày không đúng định dạng YYYY-MM-DD.')
-    const data = rawStations.map((s, i) => {
-      const kind = i % 10 === 0 ? 'missing' : i % 6 === 0 ? 'partial' : 'valid'
-      const missing = kind === 'missing'
-      const c = cellMap.get(s.grid_id) ?? { lon: s.longitude, lat: s.latitude }
-      return {
-        station_id: s.station_id,
-        station_name: s.station_name,
-        grid_id: s.grid_id,
-        longitude: s.longitude,
-        latitude: s.latitude,
-        pm25_observed: missing ? null : pm25(c, date, B1) * (0.85 + 0.3 * noise(i * 7)),
-        pm25_valid_hours: missing ? 0 : kind === 'partial' ? 12 : 24,
-        is_valid_day: kind === 'valid',
-        has_observation: !missing,
-      }
-    })
+    const data = stationValues(date)
     return { body: { date, unit: 'µg/m³', count: data.length, data } }
   }
   return fail(404, 'NOT_FOUND', 'Không tìm thấy tài nguyên.')
@@ -106,4 +124,6 @@ createServer((req, res) => {
   const { status = 200, body } = route(u.pathname, u.searchParams)
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
   res.end(JSON.stringify(body))
-}).listen(8000, () => console.log('Mock API: http://localhost:8000'))
+}).listen({ port: Number(process.env.MOCK_API_PORT ?? 8000), host: process.env.MOCK_API_HOST }, function () {
+  console.log(`Mock API: http://localhost:${this.address().port}`)
+})

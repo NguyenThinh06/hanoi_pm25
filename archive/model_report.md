@@ -7,7 +7,7 @@
 ## 1. Bài toán và tập dữ liệu
 
 ### 1.1. Mục tiêu bài toán
-Dự án giải quyết bài toán **ước tính hồi cứu (retrospective estimation) nồng độ $\text{PM}_{2.5}$ trung bình ngày ($\mu\text{g/m}^3$) trên lưới không gian $1\text{ km} \times 1\text{ km}$ toàn thành phố Hà Nội** (`3.610` ô lưới chuẩn CRS `EPSG:3405`), đặc biệt tại **các ô lưới không có trạm quan trắc mặt đất** (`3.580/3.610` ô, chiếm `99,17%` diện tích lưới). Đây là bài toán nội suy/ngoại suy không gian – thời gian hồi cứu sử dụng đồng thời khí tượng tái phân tích cùng ngày và vệ tinh cùng ngày, **không phải** bài toán dự báo ngày mai (operational forecasting).
+Dự án giải quyết bài toán **ước tính hồi cứu (retrospective estimation) nồng độ $\text{PM}_{2.5}$ trung bình ngày ($\mu\text{g/m}^3$) trên lưới không gian $1\text{ km} \times 1\text{ km}$ toàn thành phố Hà Nội** (`3.610` ô lưới chuẩn CRS `EPSG:3405`), đặc biệt tại **các ô lưới thiếu ngày đo PM2.5 đạt chuẩn** (`3.580/3.610` ô, chiếm `99,17%` diện tích lưới). Đây là bài toán nội suy/ngoại suy không gian – thời gian hồi cứu sử dụng đồng thời khí tượng tái phân tích cùng ngày và vệ tinh cùng ngày, **không phải** bài toán dự báo ngày mai (operational forecasting).
 
 ### 1.2. Nguồn dữ liệu và quy mô tập huấn luyện
 - **Bảng dữ liệu nguồn**: [`data/marts/mart_station_daily_training.parquet`](../data/marts/mart_station_daily_training.parquet) (`20.478` dòng trạm–ngày trước lọc).
@@ -27,17 +27,18 @@ Dự án giải quyết bài toán **ước tính hồi cứu (retrospective est
 ### 2.1. Danh sách đặc trưng (Features)
 Hai mô hình sử dụng cùng tập dữ liệu, cùng phép chia và cùng cấu hình thuật toán, chỉ khác nhau ở nhóm biến vệ tinh để đánh giá giá trị gia tăng của dữ liệu viễn thám:
 
-| Mô hình | Mã định danh | Số biến | Nhóm đặc trưng đầu vào |
-| :--- | :--- | :---: | :--- |
-| **Baseline 1** | `Baseline_1_OpenAQ_Meteo` | `27` | **Lịch & chu kỳ (8)**: `year`, `month`, `day_of_year`, `day_of_week`, `is_weekend`, `season`, `doy_sin`, `doy_cos`<br>**Tọa độ không gian (2)**: `lat`, `lon`<br>**Khí tượng ERA5-Land + GFS (17)**: `t2m_mean`, `t2m_min`, `t2m_max`, `d2m_mean`, `rh_mean`, `u10_mean`, `v10_mean`, `wind_speed_mean`, `wind_dir_sin`, `wind_dir_cos`, `sp_mean`, `tp_sum`, `blh_mean`, `blh_min`, `blh_max`, `ssrd_sum`, `ventilation_index` |
-| **Baseline 2** | `Baseline_2_OpenAQ_Meteo_Sat` | `34` | Toàn bộ `27` biến của **Baseline 1** + **7 biến vệ tinh MODIS MAIAC & Sentinel-5P TROPOMI**: `aod_047`, `aod_055`, `aod_047_missing`, `no2_trop_col`, `no2_missing`, `co_col`, `co_missing` |
+| Mô hình triển khai | Số biến | Nhóm đặc trưng đầu vào |
+| --- | --- | --- |
+| Baseline 1 | 27 | Lịch và ngày trong năm, tọa độ lưới EPSG:3405, khí tượng ERA5 và các cờ thiếu dữ liệu. |
+| Baseline 2 | 34 | 27 biến của Baseline 1, cùng NO₂, CO, O₃, SO₂, AOD, cờ thiếu AOD và ánh sáng đêm VIIRS. |
+
+Danh sách đầy đủ có trong [mã nguồn](../src/models/train_baselines.py) và metadata của từng mô hình trong gói bàn giao.
 
 > **Lưu ý về mối liên hệ thống kê**: Mức độ đóng góp đặc trưng trong mô hình cây quyết định chỉ phản ánh mối liên hệ thống kê dự báo (predictive association) trên tập dữ liệu hiện có, **không** được diễn giải như quan hệ nhân quả vật lý – hóa học khí quyển.
 
 ### 2.2. Cấu hình XGBoost, xử lý dữ liệu và định nghĩa Metric
-- **Cấu hình `XGBRegressor` cố định** (giữ nguyên giữa hai baseline, không tinh chỉnh siêu tham số):
-  - `n_estimators = 300`, `max_depth = 6`, `learning_rate = 0.05`, `subsample = 0.8`, `colsample_bytree = 0.8`, `min_child_weight = 5`, `reg_alpha = 0.1`, `reg_lambda = 1.0`, `n_jobs = 4`, `random_state = 42` (`seed = 42`).
-- **Xử lý giá trị thiếu (Missing values)**: Giữ nguyên `NaN` cho các biến vệ tinh (`aod_047`, `aod_055`, `no2_trop_col`, `co_col`) kết hợp cờ báo thiếu nhị phân (`aod_047_missing`, `no2_missing`, `co_missing`) để thuật toán phân nhánh原生 (native missing-value routing) của XGBoost xử lý trực tiếp.
+- **Cấu hình của mô hình triển khai trong gói v1.0.0** ghi `n_estimators=500`, `max_depth=6`, `learning_rate=0.05`, `reg_alpha=0.5`, `reg_lambda=2.0` và seed `42`. Các giá trị này khớp cấu hình trong mã nguồn hiện tại. Mục 4.1 ghi nguồn và giới hạn truy vết của bảng kết quả lịch sử.
+- **Xử lý giá trị thiếu** dùng khả năng phân nhánh của XGBoost cho `NaN`, cùng các cờ báo thiếu.
 - **Hậu xử lý dự đoán**: Cắt ngưỡng dưới về `0.0` ($\hat{y} = \max(0, \hat{y}_{\text{raw}})$) nhằm đảm bảo nồng độ $\text{PM}_{2.5}$ không âm.
 - **Định nghĩa các thước đo sai số**:
   - $\text{MAE}$ ($\mu\text{g/m}^3$), $\text{RMSE}$ ($\mu\text{g/m}^3$) và $R^2$ tính theo `scikit-learn`.
@@ -61,11 +62,22 @@ Hai mô hình sử dụng cùng tập dữ liệu, cùng phép chia và cùng c�
 
 ### 4.1. Tổng hợp so sánh hai Baseline trên ba phương pháp đánh giá
 
-| Phương pháp đánh giá | Tập đánh giá ($N$ dòng / $N_{\text{MAPE}}$) | Mô hình | MAE ($\mu\text{g/m}^3$) | RMSE ($\mu\text{g/m}^3$) | $R^2$ | MAPE (%) | Macro-MAE theo Grid ($\mu\text{g/m}^3$) | Kết luận phương pháp |
-| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| **A. Spatial GroupKFold**<br>*(Đánh giá chính)* | OOF toàn tập<br>(`7.290 / 7.290`, `30` grids) | **Baseline 1**<br>**Baseline 2**<br>$\Delta (\text{B2} - \text{B1})$ | `11,5955`<br>**`11,0451`**<br>`-0,5504` | `16,7911`<br>**`15,9541`**<br>`-0,8370` | `0,5452`<br>**`0,5894`**<br>`+0,0442` | `36,18%`<br>**`34,92%`**<br>`-1,26%` | `11,1494`<br>**`10,6515`**<br>`-0,4979` | **Baseline 2 thắng**<br>(thắng gộp, Macro-MAE, `4/5` fold, `17/30` grid) |
-| **B. Random KFold**<br>*(Tham chiếu)* | OOF toàn tập<br>(`7.290 / 7.290`, `30` grids) | **Baseline 1**<br>**Baseline 2**<br>$\Delta (\text{B2} - \text{B1})$ | `6,7710`<br>**`6,6247`**<br>`-0,1463` | `10,2885`<br>**`10,0164`**<br>`-0,2721` | `0,8293`<br>**`0,8382`**<br>`+0,0089` | `22,24%`<br>**`21,51%`**<br>`-0,73%` | `6,7862`<br>**`6,5996`**<br>`-0,1866` | **Baseline 2 thắng**<br>(thắng `5/5` fold, `19/30` grid) |
-| **C. Temporal Split**<br>*(Bổ sung `2026`)* | Validation `2026`<br>(`1.010 / 1.010`, `6` trạm) | **Baseline 1**<br>**Baseline 2**<br>$\Delta (\text{B2} - \text{B1})$ | `11,1443`<br>**`11,0847`**<br>`-0,0596` | `16,2301`<br>**`15,9539`**<br>`-0,2762` | `0,5770`<br>**`0,5913`**<br>`+0,0143` | **`28,08%`**<br>`28,89%`<br>`+0,81%` | `11,0592`<br>`11,2321`<br>`+0,1729` | **Baseline 2 thắng nhẹ gộp** ($\Delta\text{MAE} = -0,06$), thắng rõ khi có AOD (`-2,37`) |
+<!-- evaluation-summary:start -->
+| Phương pháp | Mô hình | Số mẫu | MAE (µg/m³) | RMSE (µg/m³) | R² | MAPE (%) | Macro-MAE theo ô (µg/m³) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Spatial GroupKFold | Baseline 1 | 7.290 | 11,5955 | 16,7911 | 0,5452 | 36,18 | 11,1494 |
+| Spatial GroupKFold | Baseline 2 | 7.290 | 11,0451 | 15,9541 | 0,5894 | 34,92 | 10,6515 |
+| Random KFold | Baseline 1 | 7.290 | 6,7710 | 10,2885 | 0,8293 | 22,24 | 6,7862 |
+| Random KFold | Baseline 2 | 7.290 | 6,6247 | 10,0164 | 0,8382 | 21,51 | 6,5996 |
+| Temporal Split (2026) | Baseline 1 | 1.010 | 11,1443 | 16,2301 | 0,5770 | 28,08 | 11,0592 |
+| Temporal Split (2026) | Baseline 2 | 1.010 | 11,0847 | 15,9539 | 0,5913 | 28,89 | 11,2321 |
+
+Nguồn số liệu là bảng 4.1 trong báo cáo mô hình trước khi đồng bộ. Gói bàn giao có mã các lần đánh giá trong metadata, nhưng không chứa metrics.json để xác nhận các số dưới đây được sinh từ đúng các lần chạy đó.
+
+- Spatial GroupKFold — `eval_spatial_groupkfold_s42_20261103T101318Z`
+- Random KFold — `eval_random_kfold_s42_20261103T101339Z`
+- Temporal Split (2026) — `eval_temporal_split_s42_20261103T101359Z`
+<!-- evaluation-summary:end -->
 
 ---
 
@@ -175,13 +187,13 @@ Khi chia ngẫu nhiên theo dòng (`KFold(n_splits=5, shuffle=True, random_state
 ## 5. Kết luận và lý giải
 
 1. **Vì sao `Spatial GroupKFold` là phương pháp đánh giá chính?**
-   - Mục tiêu cốt lõi của dự án là ước tính nồng độ $\text{PM}_{2.5}$ hồi cứu trên toàn bộ lưới `3.610` ô $1\text{ km} \times 1\text{ km}$ của Hà Nội, trong đó `99,17%` số ô lưới không có trạm quan trắc mặt đất.
+   - Mục tiêu cốt lõi của dự án là ước tính nồng độ $\text{PM}_{2.5}$ hồi cứu trên toàn bộ lưới `3.610` ô $1\text{ km} \times 1\text{ km}$ của Hà Nội, trong đó `99,17%` số ô lưới thiếu ngày đo PM2.5 đạt chuẩn.
    - `Spatial GroupKFold` theo `grid_id` buộc mô hình phải dự đoán cho các ô lưới hoàn toàn bị giấu khỏi tập huấn luyện ($\text{train\_grids} \cap \text{val\_grids} = \varnothing$), mô phỏng đúng bản chất bài toán ngoại suy không gian sang ô lưới không trạm trong cùng giai đoạn lịch sử.
 2. **Vai trò bổ sung của `Random KFold` và `Temporal Split`**:
    - `Random KFold` ($\text{MAE} \approx 6,62\text{--}6,77$ $\mu\text{g/m}^3$, $R^2 \approx 0,83\text{--}0,84$) cho thấy khi mô hình được phép nhìn thấy cùng vị trí trạm và các ngày liền kề, sai số giảm hơn `40%` so với ngoại suy không gian ($\text{MAE} \approx 11,05\text{--}11,60$ $\mu\text{g/m}^3$). Sự chênh lệch này chứng minh nếu chỉ báo cáo Random KFold sẽ đánh giá quá lạc quan năng lực lập bản đồ ở ô không có trạm.
    - `Temporal Split` kiểm tra khả năng tổng quát hóa sang năm `2026` khi mô hình chỉ được học dữ liệu `2021–2025` tại các trạm đã biết.
 3. **So sánh hai Baseline và nhận xét thận trọng**:
-   - Trên phương pháp đánh giá chính **`Spatial GroupKFold`** (toàn bộ `7.290` dòng), **Baseline 2 (`OpenAQ + Meteo + Satellite`) vượt trội nhất quán so với Baseline 1** trên cả metric gộp ($\Delta\text{MAE} = -0,5504$ $\mu\text{g/m}^3$, $\Delta\text{RMSE} = -0,8370$ $\mu\text{g/m}^3$, $\Delta R^2 = +0,0442$), Macro-MAE theo ô lưới (`10,6515` so với `11,1494` $\mu\text{g/m}^3$, $\Delta = -0,4979$), số fold thắng (`4/5` fold), số ô lưới thắng (`17/30` ô), và thắng ở cả hai phân nhóm có AOD (`-0,9466` $\mu\text{g/m}^3$) lẫn thiếu AOD (`-0,4896` $\mu\text{g/m}^3$, nhờ thông tin khí cột `no2_trop_col` và `co_col` từ Sentinel-5P TROPOMI).
+   - Trên phương pháp đánh giá chính **`Spatial GroupKFold`** (toàn bộ `7.290` dòng), **Baseline 2 (`OpenAQ + Meteo + Satellite`) vượt trội nhất quán so với Baseline 1** trên cả metric gộp ($\Delta\text{MAE} = -0,5504$ $\mu\text{g/m}^3$, $\Delta\text{RMSE} = -0,8370$ $\mu\text{g/m}^3$, $\Delta R^2 = +0,0442$), Macro-MAE theo ô lưới (`10,6515` so với `11,1494` $\mu\text{g/m}^3$, $\Delta = -0,4979$), số fold thắng (`4/5` fold), số ô lưới thắng (`17/30` ô), và thắng ở cả hai phân nhóm có AOD (`-0,9466` $\mu\text{g/m}^3$) lẫn thiếu AOD (`-0,4896` $\mu\text{g/m}^3$, trong phép so sánh hai tập đặc trưng).
    - Trên **`Random KFold`**, **Baseline 2** cũng thắng toàn diện (`5/5` fold, `19/30` grid).
    - Trên **`Temporal Split` (`2026`)**, **Baseline 2** có $\text{MAE}$ và $\text{RMSE}$ gộp thấp hơn nhẹ ($\Delta\text{MAE} = -0,0596$, $\Delta\text{RMSE} = -0,2762$ $\mu\text{g/m}^3$) và vượt trội rõ rệt trong những ngày quang mây có AOD (`aod_available`, $N=74$, $\Delta\text{MAE} = -2,3740$ $\mu\text{g/m}^3$). Tuy nhiên, trong những ngày mất ảnh quang học (`aod_missing`, chiếm `92,7%` mẫu năm 2026) và ở chỉ số $\text{MAPE}$, Baseline 1 nhỉnh hơn nhẹ ($\Delta\text{MAE} = +0,1233$ $\mu\text{g/m}^3$). Do đó, dù Baseline 2 là mô hình chính tốt hơn cho bài toán lập bản đồ hồi cứu, cả hai mô hình cuối cùng (`baseline1` và `baseline2`) đều được huấn luyện trên `100%` dữ liệu hợp lệ và lưu trữ đầy đủ để phục vụ đối chiếu.
 
@@ -193,11 +205,32 @@ Khi chia ngẫu nhiên theo dòng (`KFold(n_splits=5, shuffle=True, random_state
 2. **Độ phủ trạm quan trắc thưa và mất cân bằng thời gian**: Chỉ có `30 / 3.610` ô lưới (`0,83%`) có trạm quan trắc. Giai đoạn `2021–2023` chỉ có duy nhất 1 trạm (`US Diplomatic Post: Hanoi`); mạng lưới 31 trạm cảm biến mới bắt đầu hoạt động từ năm `2024`.
 3. **Tỷ lệ khuyết dữ liệu AOD quang học rất cao (`86,69%`)**: Do mây che phủ đặc trưng của khí hậu miền Bắc Việt Nam (đặc biệt mùa xuân – nồm ẩm), `6.320 / 7.290` dòng bị thiếu `aod_047`. Ở tập validation `2026`, tỷ lệ thiếu AOD lên tới `92,67%` (`936 / 1.010` dòng).
 4. **Độ trễ công bố dữ liệu (Temporal data release availability)**: Đây là hệ thống ước tính hồi cứu phụ thuộc vào lịch phát hành dữ liệu tái phân tích ERA5-Land và sản phẩm vệ tinh MODIS/TROPOMI chuẩn hóa; không thể chạy suy luận thời gian thực nếu các nguồn vệ tinh/tái phân tích của ngày mục tiêu chưa được công bố.
-5. **Tập dữ liệu năm 2026 đã từng được khảo sát trước (Prior exploration)**: Phân bố đầu vào và nhãn `pm25_mean` của giai đoạn `2026-01-01` → `2026-09-30` đã được khảo sát trong quá trình phân tích khám phá dữ liệu (`docs/eda_temporal_split.md`) và các vòng đánh giá trước đó. Vì vậy, kết quả `Temporal Split` năm 2026 là phép kiểm tra bổ sung theo thời gian, không phải một tập test mù hoàn toàn nguyên vẹn (untouched blind holdout).
+5. **Tập dữ liệu năm 2026 đã từng được khảo sát trước (Prior exploration)**: Phân bố đầu vào và nhãn `pm25_mean` của giai đoạn `2026-01-01` → `2026-09-30` đã được khảo sát trong quá trình phân tích khám phá dữ liệu (`docs/eda_temporal_split.md`) và các vòng đánh giá trước đó. Vì vậy, kết quả `Temporal Split` năm 2026 được dùng làm phép kiểm tra bổ sung theo thời gian trên dữ liệu đã khảo sát.
 
 ---
 
 ## 7. Lệnh tái tạo và danh mục Artifact đã lưu
+
+Các bảng tóm tắt trong README và hai báo cáo được sinh từ [bản lưu số liệu](../docs/evaluation_summary.json). Chạy `python scripts/render_evaluation_summary.py` để đồng bộ văn bản. Khi nhận được ba artifact `metrics.json` gốc, dùng `python scripts/render_evaluation_summary.py --check --verify-artifacts outputs/evaluation` để kiểm tra mã lần chạy, số mẫu và chỉ số gộp.
+
+### Đánh giá bổ sung theo khoảng cách
+
+```bash
+python run.py evaluate-spatial --buffer-km 5
+```
+
+Mốc Ridge đọc bảng huấn luyện gốc `data/marts/mart_station_daily_training.parquet` và dùng cùng 27 biến với Baseline 1. Giá trị thiếu được điền bằng trung vị, sau đó các biến được chuẩn hóa. Cả hai bước đều học từ tập huấn luyện của từng fold. Ridge và hai mô hình XGBoost dùng cùng các ô kiểm thử trong cả hai lượt, một lượt giữ tất cả ô huấn luyện và một lượt loại các ô cách bất kỳ ô kiểm thử nào dưới 5 km.
+
+Kết quả trên **7.290 ngày-trạm hợp lệ tại 30 ô**. Các giá trị MAE tính bằng µg/m³.
+
+| Vùng đệm | MAE Ridge | MAE Baseline 1 | MAE Baseline 2 |
+|---|---:|---:|---:|
+| 0 km | 15,53 | 11,64 | 10,77 |
+| 5 km | 16,40 | 11,43 | 11,98 |
+
+Ridge và Baseline 1 nhận cùng đầu vào, nên cặp này cho thấy mức chênh sai số giữa hồi quy tuyến tính và XGBoost trong phép thử. Lệnh `python run.py research-report` tạo báo cáo từ dữ liệu gốc, gồm bảng độ phủ, đánh giá vùng đệm 0/5 km, nhóm bụi cao và biểu đồ sai số.
+
+`outputs/evaluation/spatial_sensitivity/metrics.json` lưu số mẫu, số ô, số ô bị loại và sai số tổng thể cũng như theo nhóm khoảng cách. `predictions.parquet` lưu dự đoán ngoài fold cùng khoảng cách tới ô huấn luyện gần nhất. Nếu vùng đệm làm một fold hết dữ liệu huấn luyện, lệnh báo rõ fold gặp vấn đề. Có thể chạy thử bằng [dữ liệu giả lập](../notebooks/README.md) trước khi dùng mart nghiên cứu.
 
 ### 7.1. Lệnh CLI tái tạo kết quả
 ```bash
