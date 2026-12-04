@@ -54,3 +54,24 @@ python run.py build
 ```
 
 Chạy lại lệnh `nbconvert` với môi trường notebook sau khi tạo đủ bảng. Gói bàn giao phục vụ dashboard chỉ chứa lớp hình học, số đo trạm, metadata và kết quả ước tính. Để tái tạo đúng số liệu lịch sử khi nguồn ngoài đã cập nhật, cần lưu lại cùng phiên bản bảng đầu vào với lần chạy nghiên cứu.
+
+### Sai số tại ô kiểm thử
+
+Từ thư mục gốc, dùng môi trường đã cài `requirements.txt` để chạy:
+
+```bash
+python run.py evaluate-spatial --buffer-km 5
+python -m notebooks.plot_spatial_errors
+```
+
+Ridge và hai Baseline dùng cùng các ô kiểm thử ở cả hai lượt vùng đệm 0 và 5 km. Nhóm PM2.5 cao gồm các mẫu kiểm thử có số đo từ phân vị 90 của tập huấn luyện tương ứng trở lên.
+
+`outputs/evaluation/spatial_sensitivity/` lưu dự đoán ngoài fold và bảng chỉ số. Các chỉ số gồm MAE chung, MAE với trọng số bằng nhau giữa các ô và độ lệch có dấu. `outputs/spatial_errors/` lưu bản đồ điểm và biểu đồ sai số của hai Baseline. Hình mặc định dùng lượt vùng đệm 0 km. Truyền `--buffer-km 5 --output-dir outputs/spatial_errors_buffer_5` cho lệnh vẽ để xem lượt 5 km.
+
+### Báo cáo từ dữ liệu nghiên cứu
+
+```bash
+python run.py research-report
+```
+
+Lệnh chạy lại đánh giá theo vị trí rồi tạo `report.md` trong một thư mục riêng dưới `outputs/research_report/`. Báo cáo có bảng độ phủ, kết quả nhóm bụi cao và hình cho hai vùng đệm. Cùng thư mục có mã băm của dữ liệu đầu vào, phiên bản thư viện, danh sách ô kiểm thử theo fold và các dự đoán ngoài fold. Hai notebook EDA dùng cùng cách đếm độ phủ với báo cáo.

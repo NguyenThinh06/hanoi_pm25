@@ -7,7 +7,7 @@
 ## 1. Bài toán và tập dữ liệu
 
 ### 1.1. Mục tiêu bài toán
-Dự án giải quyết bài toán **ước tính hồi cứu (retrospective estimation) nồng độ $\text{PM}_{2.5}$ trung bình ngày ($\mu\text{g/m}^3$) trên lưới không gian $1\text{ km} \times 1\text{ km}$ toàn thành phố Hà Nội** (`3.610` ô lưới chuẩn CRS `EPSG:3405`), đặc biệt tại **các ô lưới không có trạm quan trắc mặt đất** (`3.580/3.610` ô, chiếm `99,17%` diện tích lưới). Đây là bài toán nội suy/ngoại suy không gian – thời gian hồi cứu sử dụng đồng thời khí tượng tái phân tích cùng ngày và vệ tinh cùng ngày, **không phải** bài toán dự báo ngày mai (operational forecasting).
+Dự án giải quyết bài toán **ước tính hồi cứu (retrospective estimation) nồng độ $\text{PM}_{2.5}$ trung bình ngày ($\mu\text{g/m}^3$) trên lưới không gian $1\text{ km} \times 1\text{ km}$ toàn thành phố Hà Nội** (`3.610` ô lưới chuẩn CRS `EPSG:3405`), đặc biệt tại **các ô lưới thiếu ngày đo PM2.5 đạt chuẩn** (`3.580/3.610` ô, chiếm `99,17%` diện tích lưới). Đây là bài toán nội suy/ngoại suy không gian – thời gian hồi cứu sử dụng đồng thời khí tượng tái phân tích cùng ngày và vệ tinh cùng ngày, **không phải** bài toán dự báo ngày mai (operational forecasting).
 
 ### 1.2. Nguồn dữ liệu và quy mô tập huấn luyện
 - **Bảng dữ liệu nguồn**: [`data/marts/mart_station_daily_training.parquet`](../data/marts/mart_station_daily_training.parquet) (`20.478` dòng trạm–ngày trước lọc).
@@ -187,7 +187,7 @@ Khi chia ngẫu nhiên theo dòng (`KFold(n_splits=5, shuffle=True, random_state
 ## 5. Kết luận và lý giải
 
 1. **Vì sao `Spatial GroupKFold` là phương pháp đánh giá chính?**
-   - Mục tiêu cốt lõi của dự án là ước tính nồng độ $\text{PM}_{2.5}$ hồi cứu trên toàn bộ lưới `3.610` ô $1\text{ km} \times 1\text{ km}$ của Hà Nội, trong đó `99,17%` số ô lưới không có trạm quan trắc mặt đất.
+   - Mục tiêu cốt lõi của dự án là ước tính nồng độ $\text{PM}_{2.5}$ hồi cứu trên toàn bộ lưới `3.610` ô $1\text{ km} \times 1\text{ km}$ của Hà Nội, trong đó `99,17%` số ô lưới thiếu ngày đo PM2.5 đạt chuẩn.
    - `Spatial GroupKFold` theo `grid_id` buộc mô hình phải dự đoán cho các ô lưới hoàn toàn bị giấu khỏi tập huấn luyện ($\text{train\_grids} \cap \text{val\_grids} = \varnothing$), mô phỏng đúng bản chất bài toán ngoại suy không gian sang ô lưới không trạm trong cùng giai đoạn lịch sử.
 2. **Vai trò bổ sung của `Random KFold` và `Temporal Split`**:
    - `Random KFold` ($\text{MAE} \approx 6,62\text{--}6,77$ $\mu\text{g/m}^3$, $R^2 \approx 0,83\text{--}0,84$) cho thấy khi mô hình được phép nhìn thấy cùng vị trí trạm và các ngày liền kề, sai số giảm hơn `40%` so với ngoại suy không gian ($\text{MAE} \approx 11,05\text{--}11,60$ $\mu\text{g/m}^3$). Sự chênh lệch này chứng minh nếu chỉ báo cáo Random KFold sẽ đánh giá quá lạc quan năng lực lập bản đồ ở ô không có trạm.
@@ -219,7 +219,16 @@ Các bảng tóm tắt trong README và hai báo cáo được sinh từ [bản 
 python run.py evaluate-spatial --buffer-km 5
 ```
 
-Ridge dùng cùng 27 biến với Baseline 1. Giá trị thiếu được điền bằng trung vị, sau đó các biến được chuẩn hóa. Cả hai bước đều học từ tập huấn luyện của từng fold. Ridge và hai mô hình XGBoost dùng cùng các ô kiểm thử trong cả hai lượt, một lượt giữ tất cả ô huấn luyện và một lượt loại các ô cách bất kỳ ô kiểm thử nào dưới 5 km.
+Mốc Ridge đọc bảng huấn luyện gốc `data/marts/mart_station_daily_training.parquet` và dùng cùng 27 biến với Baseline 1. Giá trị thiếu được điền bằng trung vị, sau đó các biến được chuẩn hóa. Cả hai bước đều học từ tập huấn luyện của từng fold. Ridge và hai mô hình XGBoost dùng cùng các ô kiểm thử trong cả hai lượt, một lượt giữ tất cả ô huấn luyện và một lượt loại các ô cách bất kỳ ô kiểm thử nào dưới 5 km.
+
+Kết quả trên **7.290 ngày-trạm hợp lệ tại 30 ô**. Các giá trị MAE tính bằng µg/m³.
+
+| Vùng đệm | MAE Ridge | MAE Baseline 1 | MAE Baseline 2 |
+|---|---:|---:|---:|
+| 0 km | 15,53 | 11,64 | 10,77 |
+| 5 km | 16,40 | 11,43 | 11,98 |
+
+Ridge và Baseline 1 nhận cùng đầu vào, nên cặp này cho thấy mức chênh sai số giữa hồi quy tuyến tính và XGBoost trong phép thử. Lệnh `python run.py research-report` tạo báo cáo từ dữ liệu gốc, gồm bảng độ phủ, đánh giá vùng đệm 0/5 km, nhóm bụi cao và biểu đồ sai số.
 
 `outputs/evaluation/spatial_sensitivity/metrics.json` lưu số mẫu, số ô, số ô bị loại và sai số tổng thể cũng như theo nhóm khoảng cách. `predictions.parquet` lưu dự đoán ngoài fold cùng khoảng cách tới ô huấn luyện gần nhất. Nếu vùng đệm làm một fold hết dữ liệu huấn luyện, lệnh báo rõ fold gặp vấn đề. Có thể chạy thử bằng [dữ liệu giả lập](../notebooks/README.md) trước khi dùng mart nghiên cứu.
 

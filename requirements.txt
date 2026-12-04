@@ -2,6 +2,7 @@
 duckdb>=1.1.0
 earthengine-api>=1.0.0
 geopandas>=1.0.0
+matplotlib>=3.9.0
 numpy>=2.0.0
 pandas>=2.2.0
 pyarrow>=17.0.0

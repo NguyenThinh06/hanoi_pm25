@@ -10,9 +10,10 @@
 
 ### 1.2. Vấn đề thực tế trong giám sát chất lượng không khí
 Hà Nội có diện tích tự nhiên khoảng $3.359\text{ km}^2$, được hệ thống chuẩn hóa của dự án chia thành **3.610 ô lưới $1\text{ km} \times 1\text{ km}$** (`EPSG:3405` / `EPSG:4326`). Tuy nhiên, việc theo dõi nồng độ bụi mịn $\text{PM}_{2.5}$ mặt đất đối mặt với rào cản lớn về chi phí đầu tư và bảo trì trạm quan trắc chuẩn (reference grade):
-- **Độ bao phủ trạm rất thưa thớt:** Trong giai đoạn 01/01/2021 – 30/09/2026 (2.099 ngày), toàn thành phố chỉ có tổng cộng **43 trạm đo** xuất hiện trong danh mục quan trắc (OpenAQ v3), phân bổ trên **38 ô lưới**.
-- **Chất lượng dữ liệu không đồng đều:** Sau khi áp dụng quy chuẩn kiểm soát chất lượng (QC) ngày hợp lệ ($\ge 18/24$ giờ đo hợp lệ mỗi ngày), tập dữ liệu huấn luyện thực tế chỉ có **7.290 dòng trạm–ngày hợp lệ**, thu nhận từ **32 trạm** nằm trên **30 ô lưới**.
-- **Khoảng trống không gian khổng lồ:** Có tới **3.580 / 3.610 ô lưới ($\approx 99,17\%$) hoàn toàn không có trạm quan trắc mặt đất**. Phần lớn các khu vực ngoại thành, vùng đệm sinh thái, hành lang giao thông huyết mạch và các khu công nghiệp vệ tinh không có chuỗi số liệu giám sát liên tục.
+- **Vị trí trạm:** Danh mục OpenAQ có **43 trạm trong ranh giới**, phân bố trên **38 ô**.
+- **Quan trắc PM2.5:** Có **39 trạm trên 36 ô** với ít nhất một số đo ngày trước bước lọc theo số giờ hợp lệ.
+- **Dữ liệu đạt chuẩn:** Sau bước lọc ngày có ít nhất 18 giờ hợp lệ, còn **7.290 dòng trạm–ngày từ 32 trạm trên 30 ô**. Có **3.580/3.610 ô** thiếu ngày đo PM2.5 đạt chuẩn, tương đương **99,17% số ô lưới**.
+
 
 ### 1.3. Phân biệt rõ các khái niệm (Tránh ngộ nhận phạm vi)
 Để bảo đảm tính trung thực khoa học, hệ thống phân định rạch ròi 3 khái niệm:

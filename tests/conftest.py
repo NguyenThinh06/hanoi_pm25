@@ -69,6 +69,14 @@ def repo(model_id, grid_id):
     ]
     repository.map.return_value = [{"grid_id": grid_id, "pm25_pred": 35.723456789}]
     repository.history.return_value = [{"date": date(2024, 1, 15), "pm25_pred": 35.723456789}]
+    repository.observations.return_value = [
+        {
+            "station_id": "openaq_2161290",
+            "station_name": "United States Embassy Hanoi",
+            "date": date(2024, 1, 15),
+            "pm25_observed": 33.1,
+        }
+    ]
     repository.stations.return_value = [
         {
             "station_id": "openaq_2161290",
@@ -102,4 +110,5 @@ def requests_v1(model_id, grid_id):
         ("/api/map", {"date": "2024-01-15", "model_id": model_id}),
         (f"/api/grids/{grid_id}/history", {"model_id": model_id, "start": "2024-01-15", "end": "2024-01-16"}),
         ("/api/stations", {"date": "2024-01-15"}),
+        (f"/api/grids/{grid_id}/observations", {"start": "2024-01-15", "end": "2024-01-16"}),
     ]

@@ -73,7 +73,7 @@ Lần đầu script tạo `.env` từ `.env.example`. Chế độ demo mặc đ�
 | Dịch vụ | Đường dẫn truy cập | Mô tả chức năng |
 | :--- | :--- | :--- |
 | **🌐 Web Dashboard** | **[http://localhost](http://localhost)** | Xem bản đồ nhiệt 3.610 ô lưới, đổi ngày/model, xem biểu đồ trạm |
-| **📚 Tài liệu API Swagger** | **[http://localhost:8000/docs](http://localhost:8000/docs)** | Trực tiếp kiểm thử 6 REST API endpoints của FastAPI |
+| **📚 Tài liệu API Swagger** | **[http://localhost:8000/docs](http://localhost:8000/docs)** | Kiểm thử các endpoint FastAPI |
 | **💚 Kiểm tra sức khỏe** | **[http://localhost/health](http://localhost/health)** | Kiểm tra kết nối cơ sở dữ liệu PostGIS và trạng thái API |
 
 ---
@@ -83,12 +83,15 @@ Lần đầu script tạo `.env` từ `.env.example`. Chế độ demo mặc đ�
 > 📌 Xem chi tiết tại [docs/business_case.md](docs/business_case.md)
 
 ### Vấn đề thực tế
-Hà Nội có diện tích lớn nhưng chỉ có **32 trạm đo đạt chuẩn QC** phân bố trên **30 ô lưới**, tập trung ở khu vực nội thành. Hơn **3.580 ô lưới ($\approx 99,17\%$)** ở ngoại thành, vùng đệm sinh thái và khu công nghiệp hoàn toàn không có dữ liệu quan trắc thường xuyên.
+Tập nghiên cứu gồm **3.610 ô lưới**. Độ phủ thay đổi theo tiêu chí chọn trạm.
 
-```
-[Mạng lưới quan trắc mặt đất]        32 trạm / 30 ô lưới (0.83% diện tích)
-[Khoảng trống không gian]           3.580 ô lưới không có trạm (99.17% diện tích)
-```
+| Phạm vi | Số trạm | Số ô |
+|---|---:|---:|
+| Vị trí trạm trong danh mục | 43 | 38 |
+| Có số đo PM2.5 trước lọc ngày | 39 | 36 |
+| Có ngày đo đạt chuẩn từ 18 giờ hợp lệ | 32 | 30 |
+
+Có **3.580 ô** thiếu ngày đo PM2.5 đạt chuẩn trong tập nghiên cứu, tương đương **99,17% số ô**. [Tạo lại bảng độ phủ và báo cáo](notebooks/README.md#báo-cáo-từ-dữ-liệu-nghiên-cứu)
 
 ### Ranh giới khoa học minh bạch (3 Không)
 1. ❌ **Không phải dự báo tương lai (No Forecasting):** Đây là mô hình **ước tính hồi cứu** (retrospective estimation) cho từng ngày trong quá khứ dựa trên dữ liệu khí quyển đã ghi nhận; không dự báo nồng độ ngày mai.
@@ -162,9 +165,7 @@ Xem [bảng số liệu lưu trong repo](docs/evaluation_summary.json).
 
 Spatial GroupKFold giữ riêng từng ô trong tập kiểm thử. Random KFold là phép đối chiếu khi các dòng từ cùng ô có thể nằm ở cả hai tập. Temporal Split so sánh hiệu năng trên giai đoạn 2026 với mô hình học từ 2021–2025. Xem [báo cáo mô hình](archive/model_report.md#41-tổng-hợp-so-sánh-hai-baseline-trên-ba-phương-pháp-đánh-giá) để biết giới hạn và nguồn gốc của số liệu.
 
-Lệnh `python run.py evaluate-spatial --buffer-km 5` đo sai số theo khoảng cách đến ô huấn luyện và so sánh Ridge với hai mô hình XGBoost trên cùng fold. Xem [cách chạy và đọc kết quả](archive/model_report.md#đánh-giá-bổ-sung-theo-khoảng-cách).
-
-Với gói bàn giao đã giải nén, `python run.py evaluate-handover-ridge` chạy một mốc tham chiếu dùng ngày và tọa độ. [Phương pháp và kết quả](docs/handover_analysis.md)
+Lệnh `python run.py evaluate-spatial --buffer-km 5` so sánh Ridge và XGBoost trên bảng huấn luyện gốc. Ridge dùng đúng 27 biến của Baseline 1, gồm lịch, tọa độ và khí tượng. Hai mô hình được chấm trên cùng các ô kiểm thử. [Cách chạy và kết quả](archive/model_report.md#đánh-giá-bổ-sung-theo-khoảng-cách)
 
 ---
 
@@ -176,7 +177,8 @@ Dashboard được xây dựng chuyên biệt để xử lý dữ liệu không 
 - **Bộ lọc động:** Lựa chọn linh hoạt ngày bất kỳ trong giai đoạn 2021–2026, chuyển đổi trực tiếp giữa Baseline 1 và Baseline 2 để so sánh độ chênh lệch nồng độ.
 - **Lớp chênh lệch:** Bật **Chênh lệch Baseline 2 − Baseline 1** để xem các ngày có dữ liệu cho cả hai mô hình, rồi chọn một ô để xem hai ước tính và hiệu số theo µg/m³.
 - **Lớp trạm quan trắc mặt đất:** Đánh dấu vị trí các trạm quan trắc thực tế, hiển thị số đo thực tế và cờ kiểm soát chất lượng (QC) để đối chiếu trực tiếp với ước tính của mô hình.
-- **Biểu đồ chuỗi thời gian:** Click vào bất kỳ ô lưới nào trên bản đồ để xem biểu đồ biến thiên nồng độ trong suốt một năm.
+- **Trạm gần nhất:** Khung chi tiết cho biết khoảng cách từ tâm ô đến trạm có số đo đạt chuẩn trong ngày đang xem.
+- **Biểu đồ chuỗi thời gian:** Chọn một ô hoặc bấm điểm trạm để đối chiếu ước tính với số đo tại trạm theo tháng hoặc năm. Đường quan trắc dùng các ngày có ít nhất 18 giờ đo hợp lệ.
 
 ---
 
@@ -223,10 +225,10 @@ pm25_hanoi/
 Dự án cung cấp bộ tài liệu được tinh gọn tập trung vào hai trụ cột chính tại [docs/README.md](docs/README.md):
 
 1. **Tài liệu cốt lõi:**
-   - [docs/business_case.md](docs/business_case.md): Định vị nghiệp vụ, làm rõ khoảng trống không gian 30 vs 3.580 ô lưới, ranh giới khoa học minh bạch và 4 câu hỏi nghiên cứu thực nghiệm.
+   - [docs/business_case.md](docs/business_case.md): Định vị nghiệp vụ, phân biệt ba mức độ phủ quan trắc, ranh giới khoa học minh bạch và 4 câu hỏi nghiên cứu thực nghiệm.
    - [docs/schema.md](docs/schema.md): Đặc tả Data Lakehouse, Star Schema (`dim_*`, `fct_*`) và các Data Mart huấn luyện/dự đoán.
 2. **Kho lưu trữ tài liệu kỹ thuật chi tiết ([archive/](archive/README.md)):**
-   - [archive/HANDOVER.md](archive/HANDOVER.md): Đặc tả 6 REST API endpoints và hợp đồng dữ liệu giao diện.
+   - [archive/HANDOVER.md](archive/HANDOVER.md): Đặc tả API v1 và hợp đồng dữ liệu giao diện.
    - [archive/DEPLOYMENT.md](archive/DEPLOYMENT.md): Sổ tay triển khai Docker Compose chi tiết, đối soát 3 điểm và sao lưu DB.
    - [archive/BACKEND.md](archive/BACKEND.md): Tài liệu kỹ thuật FastAPI backend, kiến trúc RAM caching và kiểm thử.
    - [archive/report.md](archive/report.md): Báo cáo Khoa học Dữ liệu 12 phần đầy đủ theo chu trình chuẩn.

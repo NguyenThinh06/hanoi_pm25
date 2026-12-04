@@ -193,7 +193,7 @@ graph LR
 
 ### Các biến chủ động BỊ LOẠI BỎ và lý do:
 1. **Các biến tương lai / Lead features:** Bị loại bỏ vì vi phạm nguyên tắc nhân quả (data leakage).
-2. **Số đo trạm lân cận (Station spatial lag / IDW từ trạm):** Bị loại bỏ ở giai đoạn mô hình hóa vì ở 3.580 ô lưới ngoại thành, không có trạm nào khả dụng để tính độ trễ không gian trong điều kiện vận hành thực tế.
+2. **Số đo trạm lân cận (Station spatial lag / IDW từ trạm):** Bị loại bỏ ở giai đoạn mô hình hóa vì ở 3.580 ô lưới, tập nghiên cứu thiếu ngày đo PM2.5 tại chỗ đạt chuẩn.
 3. **Các kênh viễn thám thô chưa qua hiệu chỉnh khí quyển:** Bị loại bỏ để giảm nhiễu.
 
 ---

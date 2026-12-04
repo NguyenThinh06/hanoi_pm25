@@ -40,7 +40,7 @@ def sql_client():
         yield client, connection, pool, released
 
 
-@pytest.mark.parametrize("endpoint", range(7))
+@pytest.mark.parametrize("endpoint", range(8))
 def test_success_contract(client, repo, requests_v1, endpoint, model_id, grid_id):
     path, params = requests_v1[endpoint]
     response = client.get(path, params=params)
@@ -87,17 +87,27 @@ def test_success_contract(client, repo, requests_v1, endpoint, model_id, grid_id
                 "count": 1,
                 "data": [{"date": "2024-01-15", "pm25_pred": 35.723456789}],
             }
-        else:
+        elif endpoint == 6:
             assert body == {
                 "date": params["date"],
                 "unit": "µg/m³",
                 "count": 1,
                 "data": [{**repo.stations.return_value[0], "has_observation": True}],
             }
+        else:
+            assert body == {
+                "grid_id": grid_id,
+                "start": params["start"],
+                "end": params["end"],
+                "unit": "µg/m³",
+                "count": 1,
+                "data": [{**repo.observations.return_value[0], "date": "2024-01-15"}],
+            }
 
 
 @pytest.mark.parametrize(
-    "endpoint,method", [(1, "models"), (2, "dates"), (3, "grids"), (4, "map"), (5, "history"), (6, "stations")]
+    "endpoint,method",
+    [(1, "models"), (2, "dates"), (3, "grids"), (4, "map"), (5, "history"), (6, "stations"), (7, "observations")],
 )
 def test_empty_contract(client, repo, requests_v1, endpoint, method):
     getattr(repo, method).return_value = []
@@ -113,7 +123,7 @@ def test_empty_contract(client, repo, requests_v1, endpoint, method):
             assert body["min_date"] is None and body["max_date"] is None
 
 
-@pytest.mark.parametrize("endpoint", range(7))
+@pytest.mark.parametrize("endpoint", range(8))
 def test_missing_database_for_all_endpoints(requests_v1, endpoint):
     path, params = requests_v1[endpoint]
     with TestClient(create_app(Settings())) as client:
@@ -122,16 +132,18 @@ def test_missing_database_for_all_endpoints(requests_v1, endpoint):
     assert response.json() == {"error": {"code": "DATABASE_UNAVAILABLE", "message": DATABASE_MESSAGE}}
 
 
-@pytest.mark.parametrize("endpoint", range(7))
+@pytest.mark.parametrize("endpoint", range(8))
 def test_connection_loss_for_all_endpoints(client, repo, requests_v1, endpoint):
-    for method in ("ready", "models", "require_model", "grids", "stations"):
+    for method in ("ready", "models", "require_model", "require_grid", "grids", "stations"):
         getattr(repo, method).side_effect = APIError(503, "DATABASE_UNAVAILABLE", DATABASE_MESSAGE)
     path, params = requests_v1[endpoint]
     response = client.get(path, params=params)
     assert response.status_code == 503 and response.json()["error"]["code"] == "DATABASE_UNAVAILABLE"
 
 
-@pytest.mark.parametrize("endpoint,key", [(4, "date"), (5, "start"), (5, "end"), (6, "date")])
+@pytest.mark.parametrize(
+    "endpoint,key", [(4, "date"), (5, "start"), (5, "end"), (6, "date"), (7, "start"), (7, "end")]
+)
 @pytest.mark.parametrize(
     "value", ["2024-02-30", "15-01-2024", "20240115", "2024-1-15", "2024-01-15T00:00:00Z", "1705276800", "' OR true --"]
 )
@@ -142,7 +154,7 @@ def test_invalid_dates(client, requests_v1, endpoint, key, value):
     assert response.status_code == 422 and response.json()["error"]["code"] == "INVALID_REQUEST"
 
 
-@pytest.mark.parametrize("endpoint", [2, 4, 5, 6])
+@pytest.mark.parametrize("endpoint", [2, 4, 5, 6, 7])
 def test_missing_required_parameters(client, requests_v1, endpoint):
     response = client.get(requests_v1[endpoint][0])
     assert response.status_code == 422 and set(response.json()) == {"error"}
@@ -168,17 +180,18 @@ def test_nul_model_is_422_before_database_access(requests_v1, endpoint, value):
     assert set(response.json()) == {"error"} and "\\u0000" not in response.text
 
 
+@pytest.mark.parametrize("endpoint,suffix", [(5, "history"), (7, "observations")])
 @pytest.mark.parametrize("value", ["\x00grid", "grid\x00id", "grid\x00"])
-def test_nul_grid_is_422_before_database_access(requests_v1, value):
-    _, params = requests_v1[5]
+def test_nul_grid_is_422_before_database_access(requests_v1, endpoint, suffix, value):
+    _, params = requests_v1[endpoint]
     with TestClient(create_app(Settings())) as client:
-        response = client.get(f"/api/grids/{quote(value, safe='')}/history", params=params)
+        response = client.get(f"/api/grids/{quote(value, safe='')}/{suffix}", params=params)
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "INVALID_REQUEST"
     assert "\\u0000" not in response.text
 
 
-@pytest.mark.parametrize("endpoint", range(7))
+@pytest.mark.parametrize("endpoint", range(8))
 @pytest.mark.parametrize(
     "failure,status,code",
     [
@@ -213,7 +226,7 @@ def test_health_missing_schema_is_readiness_failure(sql_client, failure):
     released.assert_called_once()
 
 
-@pytest.mark.parametrize("endpoint", range(7))
+@pytest.mark.parametrize("endpoint", range(8))
 @pytest.mark.parametrize(
     "failure,status,code",
     [
@@ -237,7 +250,7 @@ def test_transaction_exit_failure_precedes_http_response(sql_client, requests_v1
     assert "private transaction" not in response.text
 
 
-@pytest.mark.parametrize("endpoint", range(7))
+@pytest.mark.parametrize("endpoint", range(8))
 def test_request_reuses_and_returns_connection(sql_client, requests_v1, endpoint):
     client, _, pool, released = sql_client
     path, params = requests_v1[endpoint]
@@ -254,9 +267,10 @@ def test_unknown_model_id_not_alias_or_version(client, requests_v1, endpoint, mo
     assert response.status_code == 404 and response.json()["error"]["code"] == "MODEL_NOT_FOUND"
 
 
-def test_unknown_grid(client, requests_v1):
-    _, params = requests_v1[5]
-    response = client.get("/api/grids/missing/history", params=params)
+@pytest.mark.parametrize("endpoint,suffix", [(5, "history"), (7, "observations")])
+def test_unknown_grid(client, requests_v1, endpoint, suffix):
+    _, params = requests_v1[endpoint]
+    response = client.get(f"/api/grids/missing/{suffix}", params=params)
     assert response.status_code == 404 and response.json()["error"]["code"] == "GRID_NOT_FOUND"
 
 
@@ -329,10 +343,10 @@ def test_bad_geojson_never_returns_nan(repo):
     assert "NaN" not in response.text
 
 
-def test_openapi_documents_exactly_seven_routes_and_errors(client):
+def test_openapi_documents_eight_routes_and_errors(client):
     assert client.get("/docs").status_code == 200
     schema = client.get("/openapi.json").json()
-    assert len(schema["paths"]) == 7
+    assert len(schema["paths"]) == 8
     for path, operations in schema["paths"].items():
         assert set(operations) == {"get"}
         responses = operations["get"]["responses"]
@@ -342,6 +356,23 @@ def test_openapi_documents_exactly_seven_routes_and_errors(client):
             assert responses["422"]["content"]["application/json"]["schema"]["$ref"].endswith("/ErrorResponse")
     params = schema["paths"]["/api/grids/{grid_id}/history"]["get"]["parameters"]
     assert {p["name"] for p in params} == {"grid_id", "model_id", "start", "end"}
+
+
+def test_observation_history_returns_finite_readings(sql_client, grid_id):
+    client, connection, _, _ = sql_client
+    row = {"station_id": "st-1", "station_name": "Test", "date": date(2024, 1, 1), "pm25_observed": 0.0}
+    connection.execute.return_value.fetchall.return_value = [row, {**row, "pm25_observed": float("nan")}]
+    params = {"start": "2024-01-01", "end": "2024-01-02"}
+    path = f"/api/grids/{grid_id}/observations"
+    response = client.get(path, params=params)
+    assert response.status_code == 200
+    assert response.json()["data"] == [{**row, "date": "2024-01-01"}]
+    query, values = connection.execute.call_args.args
+    assert "o.is_valid_day AND o.pm25_valid_hours >= 18" in query
+    assert values == (grid_id, date(2024, 1, 1), date(2024, 1, 2))
+    connection.reset_mock()
+    assert client.get(path, params={**params, "end": "2025-01-02"}).status_code == 422
+    connection.execute.assert_not_called()
 
 
 def test_configured_cors_and_url_encoded_model(repo, model_id):
@@ -518,7 +549,7 @@ def test_invalid_geojson_is_never_cached(repo):
     assert repo.grids.call_count == 2
 
 
-@pytest.mark.parametrize("endpoint", [0, 1, 4, 5, 6])
+@pytest.mark.parametrize("endpoint", [0, 1, 4, 5, 6, 7])
 def test_other_endpoints_never_use_cache(sql_client, requests_v1, endpoint):
     client, _, pool, released = sql_client
     path, params = requests_v1[endpoint]

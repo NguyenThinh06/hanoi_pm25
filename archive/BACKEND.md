@@ -51,7 +51,7 @@ cần Gói 1 nạp prediction trước khi chạy các ví dụ dùng `$models.d
 
 `src/api/main.py` tạo app và quản lý lifespan. `config.py` đọc cấu hình, `database.py`
 quản lý pool psycopg dùng chung cho mỗi worker. `repository.py` chỉ có SELECT tham số hóa.
-`routes.py` điều phối 7 endpoint, `schemas.py` kiểm tra đầu vào/đầu ra và sinh OpenAPI,
+`routes.py` điều phối 8 endpoint, `schemas.py` kiểm tra đầu vào/đầu ra và sinh OpenAPI,
 `errors.py` chuẩn hóa lỗi. API không phụ thuộc pandas, DuckDB hay XGBoost để khởi động.
 
 Runtime yêu cầu FastAPI >= 0.121 để hỗ trợ dependency `scope="function"` và
@@ -91,7 +91,7 @@ Tham khảo chính thức: [psycopg connection pool](https://www.psycopg.org/psy
 [FastAPI exception handlers](https://fastapi.tiangolo.com/tutorial/handling-errors/).
 Thời điểm trả kết nối tuân theo [FastAPI dependency scope](https://fastapi.tiangolo.com/advanced/advanced-dependencies/#dependencies-with-yield-and-scope).
 
-## Hành vi 7 endpoint
+## Hành vi các endpoint
 
 | Endpoint GET | Hành vi |
 |---|---|
@@ -101,6 +101,7 @@ Thời điểm trả kết nối tuân theo [FastAPI dependency scope](https://f
 | `/api/grids` | GeoJSON FeatureCollection, Polygon từ `geom_4326`, `[lon,lat]`, theo `grid_id` |
 | `/api/map?date=...&model_id=...` | Một giá trị/ô, theo `grid_id`, không làm tròn, không kèm geometry |
 | `/api/grids/{grid_id}/history?model_id=...&start=...&end=...` | Hai đầu bao gồm; tối đa 366 ngày; tăng theo ngày |
+| `/api/grids/{grid_id}/observations?start=...&end=...` | Số đo trạm trong ô trong khoảng tối đa 366 ngày, gồm cả hai đầu. Mỗi dòng có mã trạm, tên trạm, ngày và PM2.5. Giữ ngày đạt chuẩn từ 18 giờ hợp lệ. Ô có thật nhưng thiếu quan trắc trả danh sách rỗng. |
 | `/api/stations?date=...` | Trạm có `is_boundary=true`, LEFT JOIN số đo ngày; theo `station_id` |
 
 Tên, tham số, trường JSON và đơn vị giữ theo v1. Dùng ID model đầy đủ từ `/api/models`,

@@ -78,6 +78,9 @@ def evaluate_spatial_sensitivity(
             result = work.iloc[val][["station_id", "grid_id", "date", "pm25_mean"]].copy()
             result["fold_id"], result["buffer_km"] = fold, threshold
             result["nearest_train_grid_km"] = nearest_km
+            high_cutoff = float(target.iloc[use_train].quantile(0.90))
+            result["high_pm25_cutoff"] = high_cutoff
+            result["high_pm25"] = result["pm25_mean"] >= high_cutoff
 
             models = (
                 ("ridge", make_pipeline(
@@ -116,6 +119,7 @@ def evaluate_spatial_sensitivity(
         "seed": seed,
         "n_splits": n_splits,
         "ridge_alpha": 1.0,
+        "ridge_features": BASELINE1_FEATURES,
         "xgboost_params": XGBOOST_HYPERPARAMS,
         "folds": folds,
         "results": [],
@@ -125,6 +129,7 @@ def evaluate_spatial_sensitivity(
         metrics["results"].append({
             "buffer_km": float(threshold),
             "overall": score(data),
+            "high_pm25": score(data[data["high_pm25"]]),
             "by_distance_km": {str(label): score(group) for label, group in by_distance},
         })
     write_parquet(predictions, output_dir / "predictions.parquet")
@@ -132,16 +137,19 @@ def evaluate_spatial_sensitivity(
     return metrics
 
 
-def score(frame: pd.DataFrame) -> dict:
+def score(frame: pd.DataFrame, model_names=PREDICTIONS) -> dict:
     y = frame["pm25_mean"]
+    scores = {}
+    for model in model_names:
+        error = frame[model] - y
+        scores[model] = {
+            name: None if pd.isna(value) else value
+            for name, value in compute_metrics(y, frame[model]).items()
+        }
+        scores[model]["bias"] = float(error.mean()) if len(frame) else None
+        scores[model]["macro_mae"] = float(error.abs().groupby(frame["grid_id"]).mean().mean()) if len(frame) else None
     return {
         "n_samples": len(frame),
         "n_grids": int(frame["grid_id"].nunique()),
-        **{
-            model: {
-                name: None if pd.isna(value) else value
-                for name, value in compute_metrics(y, frame[model]).items()
-            }
-            for model in PREDICTIONS
-        },
+        **scores,
     }

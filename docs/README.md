@@ -25,7 +25,7 @@ graph TD
 
 | Tài liệu | Trọng tâm nội dung | Đối tượng hướng tới |
 | :--- | :--- | :--- |
-| 📄 **[docs/business_case.md](business_case.md)** | **Định vị nghiệp vụ & Khung câu hỏi nghiên cứu:**<br>• Trả lời 8 câu hỏi cốt lõi của bài toán ước tính hồi cứu PM2.5.<br>• Phân tích khoảng trống không gian: 32 trạm đo tập trung tại 30 ô lưới ($\approx 0,83\%$) vs 3.580 ô lưới ngoại thành chưa có trạm ($\approx 99,17\%$).<br>• Xác lập ranh giới khoa học minh bạch (Không dự báo tương lai, Không quy kết nguyên nhân, Không chẩn đoán y tế).<br>• 4 câu hỏi nghiên cứu và giả thuyết thực nghiệm. | Giảng viên, Nhà nghiên cứu, Data Scientists |
+| 📄 **[docs/business_case.md](business_case.md)** | **Định vị nghiệp vụ & Khung câu hỏi nghiên cứu:**<br>• Trả lời 8 câu hỏi cốt lõi của bài toán ước tính hồi cứu PM2.5.<br>• Phân tích khoảng trống không gian: 32 trạm đo tập trung tại 30 ô lưới ($\approx 0,83\%$) vs 3.580 ô lưới thiếu ngày đo PM2.5 đạt chuẩn ($\approx 99,17\%$).<br>• Xác lập ranh giới khoa học minh bạch (Không dự báo tương lai, Không quy kết nguyên nhân, Không chẩn đoán y tế).<br>• 4 câu hỏi nghiên cứu và giả thuyết thực nghiệm. | Giảng viên, Nhà nghiên cứu, Data Scientists |
 | 🗄️ **[docs/schema.md](schema.md)** | **Đặc tả Data Lakehouse & Star Schema:**<br>• Mô hình tổ chức dữ liệu đa tầng: Raw Parquet $\to$ Staging $\to$ Core (Star Schema) $\to$ Data Marts $\to$ Serving Database.<br>• Chi tiết các bảng chiều (`dim_grid_1km`, `dim_date`, `dim_station`), bảng sự kiện (`fct_station_daily_observations`, `fct_grid_meteo_daily`, `fct_grid_satellite_daily`).<br>• Lược đồ Data Mart huấn luyện (`mart_station_daily_training`) và đặc trưng toàn lưới (`mart_grid_daily_features`). | Kỹ sư dữ liệu, Developers, Database Administrators |
 
 ---

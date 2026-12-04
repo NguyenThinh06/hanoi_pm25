@@ -13,7 +13,7 @@ Tài liệu này là **hướng dẫn duy nhất** dành cho nhóm tiếp nhận
 ## 1. Những gì đã hoàn thành (Dữ liệu thực tế & Mô hình)
 
 ### 1.1. Phạm vi bài toán
-- **Mục tiêu:** Ước tính hồi cứu (retrospective estimation) nồng độ bụi mịn PM2.5 trung bình ngày trên toàn bộ lưới không gian chuẩn **1 km × 1 km** bao phủ địa bàn thành phố Hà Nội, đặc biệt tại `3.580` ô lưới không có trạm quan trắc (`99,17%`), phục vụ nghiên cứu và giám sát chất lượng không khí lịch sử.
+- **Mục tiêu:** Ước tính hồi cứu (retrospective estimation) nồng độ bụi mịn PM2.5 trung bình ngày trên toàn bộ lưới không gian chuẩn **1 km × 1 km** bao phủ địa bàn thành phố Hà Nội, đặc biệt tại `3.580` ô lưới thiếu ngày đo PM2.5 đạt chuẩn (`99,17%`), phục vụ nghiên cứu và giám sát chất lượng không khí lịch sử.
 - **Bản chất khoa học:** Đây là bài toán **tái tạo phân bố không gian lịch sử**, **không phải dự báo ngày mai (forecasting)**. Nồng độ PM2.5 được tính theo đơn vị chuẩn `µg/m³`, **tuyệt đối không gọi là chỉ số AQI**.
 
 ### 1.2. Pipeline dữ liệu đã hoàn thành

@@ -19,7 +19,7 @@ from src.api.repository import Repository
 from src.api.schemas import Polygon, finite_or_none, parse_day, validate_identifier
 
 
-@pytest.mark.parametrize("endpoint", range(7))
+@pytest.mark.parametrize("endpoint", range(8))
 def test_each_route_unit(repo, model_id, grid_id, endpoint):
     day = date(2024, 1, 15)
     cache = ResponseCache().begin()
@@ -31,6 +31,7 @@ def test_each_route_unit(repo, model_id, grid_id, endpoint):
         lambda: routes.map_values(repo, day, model_id),
         lambda: routes.history(repo, grid_id, model_id, day, day),
         lambda: routes.stations(repo, day),
+        lambda: routes.observations(repo, grid_id, day, day),
     ]
     result = calls[endpoint]()
     if endpoint in (2, 3):
@@ -191,6 +192,7 @@ def test_error_during_query_is_translated():
         ("map", (date(2024, 1, 15), "x' OR true --"), "ORDER BY grid_id"),
         ("history", ("x' OR true --", "version-is-not-id", date(2024, 1, 1), date(2024, 1, 2)), "ORDER BY date"),
         ("stations", (date(2024, 1, 15),), "ORDER BY s.station_id"),
+        ("observations", ("x' OR true --", date(2024, 1, 1), date(2024, 1, 2)), "ORDER BY s.station_name"),
     ],
 )
 def test_sql_uses_bound_parameters(method, arguments, order):

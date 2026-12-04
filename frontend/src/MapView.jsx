@@ -49,7 +49,7 @@ export default function MapView({ geojson, values, stations, selectedId, onSelec
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap contributors',
     }).addTo(map)
-    // pointerEvents none: lớp SVG của trạm không được chặn click xuống canvas lưới.
+    // Chỉ các điểm trạm nhận click, các vùng còn lại vẫn chọn được ô lưới.
     const pane = map.createPane('stations')
     pane.style.zIndex = 450
     pane.style.pointerEvents = 'none'
@@ -107,13 +107,19 @@ export default function MapView({ geojson, values, stations, selectedId, onSelec
   useEffect(() => {
     const group = stationsRef.current
     group.clearLayers()
+    const cellById = new Map((geojson?.features ?? []).map((feature) => [feature.properties.grid_id, feature]))
     for (const s of stations ?? []) {
-      L.circleMarker([s.latitude, s.longitude], stationStyle(s))
+      const feature = cellById.get(s.grid_id)
+      const marker = L.circleMarker([s.latitude, s.longitude], { ...stationStyle(s), bubblingMouseEvents: false })
+        .on('click', () => {
+          if (feature) latest.current.onSelect(feature, { station_id: s.station_id, station_name: s.station_name })
+        })
         .bindTooltip(`Trạm: ${esc(s.station_name)}`)
         .bindPopup(stationPopup(s, values.get(s.grid_id), comparing))
         .addTo(group)
+      marker.getElement().style.pointerEvents = 'auto'
     }
-  }, [stations, values, comparing])
+  }, [geojson, stations, values, comparing])
 
   return <div ref={elRef} className="isolate h-full w-full" aria-label="Bản đồ lưới PM2.5 Hà Nội" />
 }

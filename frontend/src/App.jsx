@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { url, useGet } from './api.js'
 import {
   BINS, DIFFERENCE_BANDS, NO_DATA, binLabel, commonDates, compareGrids, comparisonPair,
-  fmt, fmtDate, fmtDifference, nearestDate, yearWindow,
+  fmt, fmtDate, fmtDifference, nearestDate, nearestReportingStation, yearWindow,
 } from './lib.js'
 import MapView from './MapView.jsx'
 import HistoryChart from './HistoryChart.jsx'
@@ -47,13 +47,35 @@ function Legend({ showStations, comparing }) {
   )
 }
 
-function CellPanel({ feature, model, date, range, value, comparison, loading, stations, onClose }) {
+function CellPanel({
+  feature, model, date, range, value, comparison, loading, stationRequest, selectedStation, onStation, onClose,
+}) {
   const { grid_id, centroid_lon, centroid_lat } = feature.properties
-  const [start, end] = yearWindow(date, range.min, range.max)
+  const [period, setPeriod] = useState('year')
+  const [start, end] = yearWindow(date, range.min, range.max, period)
+  const gridPath = `/api/grids/${encodeURIComponent(grid_id)}`
   const history = useGet(
     comparison ? null :
-      url(`/api/grids/${encodeURIComponent(grid_id)}/history`, { model_id: model.model_id, start, end }),
+      url(`${gridPath}/history`, { model_id: model.model_id, start, end }),
   )
+  const observations = useGet(comparison ? null : url(`${gridPath}/observations`, { start, end }))
+  const dailyStations = stationRequest.currentData?.data
+  const stations = (dailyStations ?? []).filter((s) => s.grid_id === grid_id)
+  const nearest = nearestReportingStation(centroid_lat, centroid_lon, dailyStations ?? [])
+  const stationHistory = new Map()
+  for (const station of [...stations, ...(selectedStation ? [selectedStation] : [])]) {
+    stationHistory.set(station.station_id, { ...station, rows: [] })
+  }
+  for (const row of observations.currentData?.data ?? []) {
+    if (!stationHistory.has(row.station_id)) stationHistory.set(row.station_id, { ...row, rows: [] })
+    stationHistory.get(row.station_id).rows.push(row)
+  }
+  const historyStationId = selectedStation?.station_id
+    ?? [...stationHistory].find(([, station]) => station.rows.length)?.[0]
+    ?? stationHistory.keys().next().value
+  const historyStation = stationHistory.get(historyStationId)
+  const stationOptions = [...stationHistory]
+  const duplicateName = historyStation && stationOptions.filter(([, s]) => s.station_name === historyStation.station_name).length > 1
 
   return (
     <aside className="w-full shrink-0 border-t border-gray-200 bg-white p-4 md:w-96 md:overflow-y-auto md:border-t-0 md:border-l">
@@ -98,6 +120,21 @@ function CellPanel({ feature, model, date, range, value, comparison, loading, st
         </section>
       )}
 
+      <section className="mt-3 rounded border border-gray-200 p-2" aria-label="Trạm có số đo gần nhất">
+        <h3 className="text-xs font-medium">Trạm có số đo đạt chuẩn gần tâm ô nhất</h3>
+        <p className="mt-1 text-sm">
+          {nearest ? (
+            <>
+              <b>{nearest.station.station_name}</b> · {fmt(nearest.distanceKm)} km ·{' '}
+              <b>{fmt(nearest.station.pm25_observed)} µg/m³</b>
+            </>
+          ) : stationRequest.loading ? 'Đang tải số đo ngày…' : stationRequest.error ? (
+            <button className="underline" onClick={stationRequest.retry}>Tải lại số đo ngày</button>
+          ) : 'Không có trạm nào có số đo đạt chuẩn trong ngày này.'}
+        </p>
+        <p className="mt-1 text-xs text-gray-600">{fmtDate(date)} · Ngày đạt chuẩn có từ 18 giờ đo hợp lệ.</p>
+      </section>
+
       {stations.length > 0 && (
         <section className="mt-3 rounded border border-gray-200 p-2">
           <p className="text-xs font-medium">Quan trắc tại trạm trong ô (số đo thực)</p>
@@ -118,8 +155,44 @@ function CellPanel({ feature, model, date, range, value, comparison, loading, st
       {!comparison && (
         <section className="mt-4">
           <h3 className="mb-1 text-sm font-medium">
-            PM2.5 ước tính (µg/m³), {fmtDate(start)} – {fmtDate(end)}
+            Lịch sử PM2.5 (µg/m³)
           </h3>
+          <div className="mb-2 flex flex-wrap gap-2">
+            <label className="flex flex-col gap-1 text-xs text-gray-600">
+              Khoảng thời gian
+              <select className={control} value={period} onChange={(e) => setPeriod(e.target.value)}>
+                <option value="month">Tháng đang xem</option>
+                <option value="year">Năm đang xem</option>
+              </select>
+            </label>
+            {historyStation && (
+              <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs text-gray-600">
+                Trạm quan trắc
+                <select className={control} value={historyStationId} onChange={(e) => {
+                  const station = stationHistory.get(e.target.value)
+                  onStation({ station_id: station.station_id, station_name: station.station_name })
+                }}>
+                  {stationOptions.map(([id, station]) => (
+                    <option key={id} value={id}>{station.station_name} · {id}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <p className="mb-2 text-xs text-gray-600">
+            {fmtDate(start)} – {fmtDate(end)}{duplicateName && ` · ${historyStationId}`}
+          </p>
+          {observations.error ? (
+            <p className="mb-2 text-xs text-red-700">
+              {observations.error}{' '}<button className="underline" onClick={observations.retry}>Tải lại số đo</button>
+            </p>
+          ) : observations.loading ? (
+            <p role="status" className="mb-2 text-xs text-gray-600">Đang tải số đo tại trạm…</p>
+          ) : !historyStation?.rows.length && (
+            <p className="mb-2 text-xs text-gray-600">
+              {historyStation ? 'Trạm này' : 'Ô này'} không có số đo đạt chuẩn trong khoảng đã chọn.
+            </p>
+          )}
           {history.error ? (
             <p className="text-sm text-red-700">
               {history.error}{' '}
@@ -127,10 +200,9 @@ function CellPanel({ feature, model, date, range, value, comparison, loading, st
                 Thử lại
               </button>
             </p>
-          ) : history.data ? (
-            <div className={history.loading ? 'opacity-50' : ''}>
-              <HistoryChart series={history.data.data} date={date} />
-            </div>
+          ) : history.currentData ? (
+            <HistoryChart key={`${model.model_id}/${start}/${end}/${historyStationId}`}
+              series={history.currentData.data} observed={historyStation?.rows} date={date} />
           ) : (
             <p className="text-sm text-gray-500">Đang tải…</p>
           )}
@@ -146,6 +218,7 @@ export default function App() {
   const [compare, setCompare] = useState(false)
   const [showStations, setShowStations] = useState(true)
   const [cell, setCell] = useState(null)
+  const [selectedStation, setSelectedStation] = useState(null)
 
   const models = useGet('/api/models')
   const grids = useGet('/api/grids')
@@ -170,7 +243,7 @@ export default function App() {
 
   const map = useGet(date ? url('/api/map', { date, model_id: modelId }) : null)
   const baseline1Map = useGet(date && baseline1Id ? url('/api/map', { date, model_id: baseline1Id }) : null)
-  const stations = useGet(date && showStations ? url('/api/stations', { date }) : null)
+  const stations = useGet(date && (showStations || cell) ? url('/api/stations', { date }) : null)
 
   const mapData = map.currentData ?? (!comparing && map.data?.model_id === modelId ? map.data : undefined)
   const primaryValues = useMemo(
@@ -285,9 +358,12 @@ export default function App() {
             geojson={grids.data}
             values={values}
             comparing={comparing}
-            stations={stationList}
+            stations={showStations ? stationList : undefined}
             selectedId={cell?.properties.grid_id}
-            onSelect={setCell}
+            onSelect={(feature, station = null) => {
+              setCell(feature)
+              setSelectedStation(station)
+            }}
           />
           <Legend showStations={showStations} comparing={comparing} />
           {(busy || notice) && (
@@ -310,7 +386,9 @@ export default function App() {
             value={values.get(gridId)}
             comparison={comparing ? { baseline1: baseline1Values.get(gridId), baseline2: primaryValues.get(gridId) } : null}
             loading={map.loading || baseline1Map.loading}
-            stations={(stationList ?? []).filter((s) => s.grid_id === gridId)}
+            stationRequest={stations}
+            selectedStation={selectedStation}
+            onStation={setSelectedStation}
             onClose={() => setCell(null)}
           />
         )}

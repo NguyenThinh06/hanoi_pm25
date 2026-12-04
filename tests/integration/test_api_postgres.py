@@ -144,6 +144,44 @@ def test_postgres_stations_and_qc(real_client, real_db, sample):
     assert response.json()["data"] == expected and response.json()["count"] == len(expected)
 
 
+def test_postgres_observations_history(real_client, real_db, sample):
+    candidate = real_db.execute(
+        """SELECT s.grid_id, o.date
+           FROM stations s
+           JOIN station_daily_observations o USING (station_id)
+           WHERE s.grid_id IS NOT NULL AND s.is_boundary = TRUE
+             AND o.is_valid_day AND o.pm25_valid_hours >= 18 AND o.pm25_observed IS NOT NULL
+           ORDER BY o.date, s.grid_id LIMIT 1"""
+    ).fetchone()
+    grid_id = candidate["grid_id"] if candidate else sample["grid_id"]
+    day = (candidate["date"] if candidate else sample["date"]).isoformat()
+    expected = [
+        {**row, "date": row["date"].isoformat(), "pm25_observed": clean(row["pm25_observed"])}
+        for row in real_db.execute(
+            """SELECT s.station_id, s.station_name, o.date, o.pm25_observed
+               FROM stations s
+               JOIN station_daily_observations o USING (station_id)
+               WHERE s.grid_id = %s AND s.is_boundary = TRUE
+                 AND o.date BETWEEN %s AND %s
+                 AND o.is_valid_day AND o.pm25_valid_hours >= 18 AND o.pm25_observed IS NOT NULL
+               ORDER BY s.station_name, s.station_id, o.date""",
+            (grid_id, day, day),
+        ).fetchall()
+        if clean(row["pm25_observed"]) is not None
+    ]
+    response = real_client.get(f"/api/grids/{grid_id}/observations", params={"start": day, "end": day})
+    assert response.status_code == 200
+    assert response.json() == {
+        "grid_id": grid_id,
+        "start": day,
+        "end": day,
+        "unit": "µg/m³",
+        "count": len(expected),
+        "data": expected,
+    }
+    assert real_client.get("/api/grids/missing/observations", params={"start": day, "end": day}).status_code == 404
+
+
 def test_postgres_unknown_ids_and_injection(real_client, real_db, sample):
     # This string is only ever a bound value; it is never executed as SQL.
     payload = "missing' OR '1'='1'; --"

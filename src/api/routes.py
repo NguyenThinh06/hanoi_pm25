@@ -1,4 +1,4 @@
-"""Exactly seven public business/health GET routes from HANDOVER.md v1."""
+"""Public serving endpoints for model estimates and station observations."""
 
 from collections.abc import Iterator
 from contextlib import ExitStack
@@ -20,6 +20,7 @@ from .schemas import (
     ListResponse,
     MapResponse,
     Model,
+    ObservationsResponse,
     StationsResponse,
     finite_or_none,
 )
@@ -52,6 +53,11 @@ ModelID = Annotated[
 ]
 GridID = Annotated[Identifier, Path(min_length=1)]
 QueryDay = Annotated[Day, Query(description="Ngày lịch Hà Nội, YYYY-MM-DD.")]
+
+
+def require_history_window(start: Day, end: Day) -> None:
+    if end < start or (end - start).days + 1 > 366:
+        raise APIError(422, "INVALID_REQUEST", "Khoảng ngày phải có start <= end và bao gồm tối đa 366 ngày.")
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -114,8 +120,7 @@ def map_values(repo: Repo, date: QueryDay, model_id: ModelID):
 
 @router.get("/api/grids/{grid_id}/history", response_model=HistoryResponse, responses=not_found)
 def history(repo: Repo, grid_id: GridID, model_id: ModelID, start: QueryDay, end: QueryDay):
-    if end < start or (end - start).days + 1 > 366:
-        raise APIError(422, "INVALID_REQUEST", "Khoảng ngày phải có start <= end và bao gồm tối đa 366 ngày.")
+    require_history_window(start, end)
     repo.require_model(model_id)
     repo.require_grid(grid_id)
     data = repo.history(grid_id, model_id, start, end)
@@ -127,6 +132,14 @@ def history(repo: Repo, grid_id: GridID, model_id: ModelID, start: QueryDay, end
         "count": len(data),
         "data": data,
     }
+
+
+@router.get("/api/grids/{grid_id}/observations", response_model=ObservationsResponse, responses=not_found)
+def observations(repo: Repo, grid_id: GridID, start: QueryDay, end: QueryDay):
+    require_history_window(start, end)
+    repo.require_grid(grid_id)
+    data = [row for row in repo.observations(grid_id, start, end) if finite_or_none(row["pm25_observed"]) is not None]
+    return {"grid_id": grid_id, "start": start, "end": end, "count": len(data), "data": data}
 
 
 @router.get("/api/stations", response_model=StationsResponse, responses=validation)

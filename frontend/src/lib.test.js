@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   BINS, DIFFERENCE_BANDS, NO_DATA, binLabel, colorFor, commonDates, compareGrids, comparisonPair,
-  dayNum, differenceColor, fmtDate, fmtDifference, nearestDate, yearWindow,
+  dayNum, differenceColor, fmtDate, fmtDifference, nearestDate, nearestReportingStation, yearWindow,
 } from './lib.js'
 
 test('thang màu: biên thuộc bin trên, thiếu dữ liệu không thành 0', () => {
@@ -64,4 +64,19 @@ test('yearWindow kẹp theo min/max và không vượt 366 ngày', () => {
   assert.deepEqual(yearWindow('2024-06-01', '2024-01-05', '2024-01-31'), ['2024-01-05', '2024-01-31'])
   const [s, e] = yearWindow('2024-06-01', '2021-01-01', '2026-09-30')
   assert.ok(dayNum(e) - dayNum(s) + 1 <= 366)
+})
+
+test('trạm gần nhất dùng số đo hữu hạn và đủ 18 giờ của ngày đã chọn', () => {
+  const valid = { station_id: 'valid', latitude: 0, longitude: 0.1, is_valid_day: true,
+    pm25_valid_hours: 18, pm25_observed: 0 }
+  const stations = [
+    { ...valid, station_id: 'partial', longitude: 0, pm25_valid_hours: 17 },
+    { ...valid, station_id: 'missing', longitude: 0, pm25_observed: null },
+    { ...valid, station_id: 'far', longitude: 1 },
+    valid,
+  ]
+  const nearest = nearestReportingStation(0, 0, stations)
+  assert.equal(nearest.station, valid)
+  assert.ok(Math.abs(nearest.distanceKm - 11.1195) < 0.001)
+  assert.equal(nearestReportingStation(0, 0, stations.slice(0, 2)), null)
 })

@@ -84,14 +84,33 @@ export const dayNum = (iso) => Date.parse(`${iso}T00:00:00Z`) / 86400000
 
 export const fmtDate = (iso) => iso.split('-').reverse().join('/')
 
+export function nearestReportingStation(latitude, longitude, stations) {
+  const rad = Math.PI / 180
+  const lat = latitude * rad
+  let nearest = null
+  for (const station of stations) {
+    if (!station.is_valid_day || !(station.pm25_valid_hours >= 18) || !Number.isFinite(station.pm25_observed)
+      || !Number.isFinite(station.latitude) || !Number.isFinite(station.longitude)) continue
+    const stationLat = station.latitude * rad
+    const a = Math.sin((stationLat - lat) / 2) ** 2
+      + Math.cos(lat) * Math.cos(stationLat) * Math.sin((station.longitude - longitude) * rad / 2) ** 2
+    const distanceKm = 6371.0088 * 2 * Math.asin(Math.min(1, Math.sqrt(a)))
+    if (!nearest || distanceKm < nearest.distanceKm) nearest = { station, distanceKm }
+  }
+  return nearest
+}
+
 // Ngày có dữ liệu gần nhất, ưu tiên ngày sau; `dates` tăng dần.
 export const nearestDate = (dates, target) =>
   dates.find((d) => d >= target) ?? dates.at(-1)
 
 // Cửa sổ lịch sử: cả năm chứa ngày chọn, luôn ≤ 366 ngày theo giới hạn API.
-export const yearWindow = (date, min, max) => {
+export const yearWindow = (date, min, max, period = 'year') => {
   const y = date.slice(0, 4)
-  const start = `${y}-01-01`
-  const end = `${y}-12-31`
+  const month = date.slice(0, 7)
+  const start = period === 'month' ? `${month}-01` : `${y}-01-01`
+  const end = period === 'month'
+    ? new Date(Date.UTC(+y, +month.slice(5), 0)).toISOString().slice(0, 10)
+    : `${y}-12-31`
   return [start < min ? min : start, end > max ? max : end]
 }
