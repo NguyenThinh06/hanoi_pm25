@@ -1,22 +1,18 @@
 """Persist experiment and model metadata as local JSON without database access."""
 from __future__ import annotations
 
-import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from src.common.checksums import compute_file_sha256 as _compute_file_sha256
 from src.common.config import OUTPUTS_REGISTRY, ROOT
 from src.common.storage import write_json
 
 
 def compute_file_sha256(path: Path) -> str:
     """Tính mã băm SHA-256 của file artifact để đảm bảo tính toàn vẹn."""
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    return _compute_file_sha256(path, chunk_size=65536)
 
 
 def to_rel_posix(path: Path) -> str:

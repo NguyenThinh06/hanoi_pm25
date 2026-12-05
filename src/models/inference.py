@@ -17,7 +17,6 @@ Mục tiêu:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import platform
 import sys
@@ -28,6 +27,7 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
+from collections.abc import Iterable, Iterator
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -38,32 +38,14 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from xgboost import XGBRegressor
 
+from src.common.checksums import compute_file_sha256 as _compute_file_sha256
 from src.common.config import MART_GRID_DAILY, OUTPUTS, ROOT
+from src.models.contracts import FORBIDDEN_LEAKAGE_COLS as FORBIDDEN_LEAKAGE_COLS
 
 # Định nghĩa các model alias và thư mục tương ứng
 MODEL_ALIASES: dict[str, str] = {
     "baseline1": "outputs/models/baseline1",
     "baseline2": "outputs/models/baseline2",
-}
-
-# Cột cấm lọt vào feature list (chống rò rỉ)
-FORBIDDEN_LEAKAGE_COLS = {
-    "pm25_mean",
-    "pm25_valid_hours",
-    "pm25_std",
-    "pm25_min",
-    "pm25_max",
-    "is_valid_day",
-    "pm10_aq",
-    "no2_aq",
-    "so2_aq",
-    "co_aq",
-    "co2_aq",
-    "o3_aq",
-    "openaq_temperature",
-    "openaq_temperature_missing",
-    "openaq_relativehumidity",
-    "openaq_relativehumidity_missing",
 }
 
 # Schema PyArrow chuẩn cho kết quả prediction
@@ -81,11 +63,7 @@ PREDICTION_PYARROW_SCHEMA = pa.schema(
 
 def compute_file_sha256(file_path: Path) -> str:
     """Tính mã SHA-256 của file theo từng block 1MB."""
-    hasher = hashlib.sha256()
-    with file_path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()
+    return _compute_file_sha256(file_path)
 
 
 def load_model_and_metadata(model_dir: Path) -> tuple[XGBRegressor, dict[str, Any]]:
@@ -195,7 +173,7 @@ def run_single_model_inference(
     resume: bool = True,
     verify_sample_count: int = 50,
 ) -> dict[str, Any]:
-    """Chạy inference toàn bộ hoặc theo khoảng ngày cho một mô hình cụ thể."""
+    """Nạp một model, suy luận theo tháng rồi trả manifest của các partition đã kiểm tra."""
     start_time_utc = datetime.now(timezone.utc)
     t_start = time.time()
 
@@ -211,21 +189,66 @@ def run_single_model_inference(
     target_dir = output_root / model_alias / model_version
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    # Checksum model và dữ liệu đầu vào
     model_file_sha256 = compute_file_sha256(model_dir / "model.json")
     metadata_file_sha256 = compute_file_sha256(model_dir / "metadata.json")
     data_file_sha256 = compute_file_sha256(data_path)
+    months, min_date_actual, max_date_actual, num_days = _inference_months(data_path, start_date, end_date)
+    print(f"[{model_alias}] Bắt đầu suy luận:")
+    print(f"  + Model ID: {model_id}")
+    print(f"  + Model Version: {model_version}")
+    print(f"  + Phạm vi ngày: {min_date_actual} -> {max_date_actual} ({num_days} ngày)")
+    print(f"  + Số partition tháng cần xử lý: {len(months)}")
+    print(f"  + Thư mục output: {target_dir}")
 
-    # Đọc danh sách các tháng và năm từ data_path
+    partitions_manifest: list[dict[str, Any]] = []
+    total_rows_predicted = 0
+    total_grids_set: set[str] = set()
+    sample_records: list[dict[str, Any]] = []
+    for year in sorted({m["year"] for m in months}):
+        year_months = [m["month"] for m in months if m["year"] == year]
+        for entry, grids in _infer_year_partitions(
+            year, year_months, model, metadata, model_alias, target_dir, data_path, start_date, end_date,
+            run_id, resume, sample_records, verify_sample_count,
+        ):
+            partitions_manifest.append(entry)
+            total_rows_predicted += entry["rows"]
+            total_grids_set.update(grids)
+
+    max_sample_diff = _verify_inference_sample(model, feature_list, sample_records)
+    end_time_utc = datetime.now(timezone.utc)
+    elapsed_seconds = round(time.time() - t_start, 2)
+    sources = _inference_sources(model_dir, data_path, model_file_sha256, metadata_file_sha256, data_file_sha256)
+    manifest_data = _inference_manifest(
+        run_id, model_alias, metadata, sources,
+        start_time_utc, end_time_utc, elapsed_seconds,
+        start_date, end_date, min_date_actual, max_date_actual, num_days,
+        len(total_grids_set), total_rows_predicted, len(sample_records), max_sample_diff, partitions_manifest,
+    )
+    _write_inference_manifest(target_dir, manifest_data)
+    print(f"[{model_alias}] Hoàn tất suy luận: {total_rows_predicted:,} dòng trong {elapsed_seconds}s.")
+    print(f"  + Manifest: {target_dir / 'manifest.json'}")
+    return manifest_data
+
+
+def _filter_inference_dates(df: pd.DataFrame, start_date: date | None, end_date: date | None) -> pd.DataFrame:
+    """Chuẩn hóa ngày rồi giữ khoảng yêu cầu, bao gồm cả hai mốc biên."""
+    df["date"] = pd.to_datetime(df["date"]).dt.date
+
+    if start_date is not None:
+        df = df[df["date"] >= start_date]
+    if end_date is not None:
+        df = df[df["date"] <= end_date]
+    return df
+
+
+def _inference_months(
+    data_path: Path, start_date: date | None, end_date: date | None,
+) -> tuple[list[dict[str, int]], date, date, int]:
+    """Chỉ đọc cột ngày/tháng để xác định partition và độ phủ trước khi nạp đặc trưng."""
     pq_data = pq.ParquetFile(data_path)
     # Lấy các cột cần thiết để xác định năm/tháng
     meta_df = pq_data.read(columns=["date", "year", "month"]).to_pandas()
-    meta_df["date"] = pd.to_datetime(meta_df["date"]).dt.date
-
-    if start_date is not None:
-        meta_df = meta_df[meta_df["date"] >= start_date]
-    if end_date is not None:
-        meta_df = meta_df[meta_df["date"] <= end_date]
+    meta_df = _filter_inference_dates(meta_df, start_date, end_date)
 
     if len(meta_df) == 0:
         raise ValueError("Không có dữ liệu trong khoảng ngày yêu cầu!")
@@ -242,183 +265,156 @@ def run_single_model_inference(
         .sort_values(["year", "month"])
         .to_dict(orient="records")
     )
-    del meta_df
+    return months_to_process, min_date_actual, max_date_actual, num_days
 
-    print(f"[{model_alias}] Bắt đầu suy luận:")
-    print(f"  + Model ID: {model_id}")
-    print(f"  + Model Version: {model_version}")
-    print(f"  + Phạm vi ngày: {min_date_actual} -> {max_date_actual} ({num_days} ngày)")
-    print(f"  + Số partition tháng cần xử lý: {len(months_to_process)}")
-    print(f"  + Thư mục output: {target_dir}")
 
-    partitions_manifest: list[dict[str, Any]] = []
-    total_rows_predicted = 0
-    total_grids_set: set[str] = set()
+def _partition_entry(part_path: Path, model_alias: str, model_version: str, row_count: int) -> dict[str, Any]:
+    """Lập mục manifest từ tệp tháng đã hoàn tất và checksum của nó."""
+    return {
+        "partition_file": part_path.name,
+        "relative_path": f"{model_alias}/{model_version}/{part_path.name}",
+        "rows": row_count,
+        "sha256": compute_file_sha256(part_path),
+        "size_bytes": part_path.stat().st_size,
+    }
 
-    # Lưu mẫu kiểm chứng để đối chiếu với model trực tiếp
-    sample_records: list[dict[str, Any]] = []
 
-    # Gom các tháng theo từng năm để tối ưu hóa việc đọc file Parquet
-    years = sorted(list({m["year"] for m in months_to_process}))
+def _existing_partition(
+    part_path: Path, model_alias: str, model_version: str,
+) -> tuple[dict[str, Any], list[str]]:
+    """Đọc partition đã kiểm tra để thống kê resume mà không chạy lại XGBoost."""
+    table = pq.read_table(part_path)
+    entry = _partition_entry(part_path, model_alias, model_version, len(table))
+    return entry, table.column("grid_id").to_pylist()
 
-    # Các cột cần nạp từ Parquet: grid_id, date, year, month + feature_list
+
+def _infer_year_partitions(
+    year: int, months: list[int], model: XGBRegressor, metadata: dict[str, Any],
+    model_alias: str, target_dir: Path, data_path: Path, start_date: date | None, end_date: date | None,
+    run_id: str, resume: bool, sample_records: list[dict[str, Any]], verify_sample_count: int,
+) -> Iterator[tuple[dict[str, Any], Iterable[str]]]:
+    """Đọc đặc trưng một lần cho năm cần xử lý, trả thống kê từng partition tháng."""
+    model_id, model_version = metadata["model_id"], metadata["model_version"]
+    feature_list = metadata["feature_list"]
+    partition_paths = [(month, target_dir / f"{year:04d}-{month:02d}.parquet") for month in months]
+    if resume and all(verify_partition_file(path, model_id, model_version) for _, path in partition_paths):
+        print(f"  + Năm {year}: Tất cả partition đã hoàn tất hợp lệ. Đang kiểm tra checksum...")
+        for _, path in partition_paths:
+            yield _existing_partition(path, model_alias, model_version)
+        return
+
+    print(f"  -> Đang đọc dữ liệu năm {year}...")
     needed_cols = list(dict.fromkeys(["grid_id", "date", "year", "month"] + feature_list))
+    df_year = pd.read_parquet(data_path, columns=needed_cols, filters=[("year", "==", year)])
+    df_year = _filter_inference_dates(df_year, start_date, end_date)
 
-    for yr in years:
-        yr_months = [m["month"] for m in months_to_process if m["year"] == yr]
-
-        # Kiểm tra nếu tất cả các tháng của năm đã hoàn thành và resume=True
-        all_done = True
-        for m_num in yr_months:
-            part_name = f"{yr:04d}-{m_num:02d}.parquet"
-            part_path = target_dir / part_name
-            if not (resume and verify_partition_file(part_path, model_id, model_version)):
-                all_done = False
-                break
-
-        if all_done:
-            print(f"  + Năm {yr}: Tất cả partition đã hoàn tất hợp lệ. Đang kiểm tra checksum...")
-            for m_num in yr_months:
-                part_name = f"{yr:04d}-{m_num:02d}.parquet"
-                part_path = target_dir / part_name
-                tbl_part = pq.read_table(part_path)
-                n_rows = len(tbl_part)
-                sha = compute_file_sha256(part_path)
-                total_rows_predicted += n_rows
-                grid_ids = tbl_part.column("grid_id").to_pylist()
-                total_grids_set.update(grid_ids)
-                partitions_manifest.append(
-                    {
-                        "partition_file": part_name,
-                        "relative_path": f"{model_alias}/{model_version}/{part_name}",
-                        "rows": n_rows,
-                        "sha256": sha,
-                        "size_bytes": part_path.stat().st_size,
-                    }
-                )
+    for month, path in partition_paths:
+        if resume and verify_partition_file(path, model_id, model_version):
+            print(f"    - Bỏ qua partition đã hoàn thành: {path.name}")
+            yield _existing_partition(path, model_alias, model_version)
             continue
-
-        # Nạp dữ liệu của năm
-        print(f"  -> Đang đọc dữ liệu năm {yr}...")
-        df_year = pd.read_parquet(
-            data_path,
-            columns=needed_cols,
-            filters=[("year", "==", yr)],
+        chunk = df_year[df_year["month"] == month].copy()
+        if len(chunk) == 0:
+            continue
+        yield _infer_and_write_month_partition(
+            chunk, model, metadata, path, model_alias, run_id, sample_records, verify_sample_count,
         )
-        df_year["date"] = pd.to_datetime(df_year["date"]).dt.date
 
-        if start_date is not None:
-            df_year = df_year[df_year["date"] >= start_date]
-        if end_date is not None:
-            df_year = df_year[df_year["date"] <= end_date]
 
-        for m_num in yr_months:
-            part_name = f"{yr:04d}-{m_num:02d}.parquet"
-            part_path = target_dir / part_name
+def _infer_and_write_month_partition(
+    chunk: pd.DataFrame, model: XGBRegressor, metadata: dict[str, Any], part_path: Path,
+    model_alias: str, run_id: str, sample_records: list[dict[str, Any]], verify_sample_count: int,
+) -> tuple[dict[str, Any], Iterable[str]]:
+    """Suy luận một tháng, ghi Parquet nguyên tử và trả thông tin để lập manifest."""
+    model_id, model_version = metadata["model_id"], metadata["model_version"]
+    feature_list = metadata["feature_list"]
+    part_name = part_path.name
+    # Dự đoán
+    t_chunk_start = time.time()
+    preds = predict_batch(model, chunk, feature_list)
+    t_chunk_pred = time.time() - t_chunk_start
 
-            if resume and verify_partition_file(part_path, model_id, model_version):
-                print(f"    - Bỏ qua partition đã hoàn thành: {part_name}")
-                tbl_part = pq.read_table(part_path)
-                n_rows = len(tbl_part)
-                sha = compute_file_sha256(part_path)
-                total_rows_predicted += n_rows
-                grid_ids = tbl_part.column("grid_id").to_pylist()
-                total_grids_set.update(grid_ids)
-                partitions_manifest.append(
-                    {
-                        "partition_file": part_name,
-                        "relative_path": f"{model_alias}/{model_version}/{part_name}",
-                        "rows": n_rows,
-                        "sha256": sha,
-                        "size_bytes": part_path.stat().st_size,
-                    }
-                )
-                continue
+    # Đảm bảo không có NaN, null, Infinity
+    if np.isnan(preds).any() or np.isinf(preds).any():
+        raise ValueError(f"Dự đoán tại {part_name} chứa giá trị NaN hoặc Infinity!")
+    if (preds < 0.0).any():
+        raise ValueError(f"Dự đoán tại {part_name} chứa giá trị âm sau khi clip!")
+    _collect_verification_sample(chunk, feature_list, preds, sample_records, verify_sample_count)
+    out_df = _write_prediction_partition(chunk, preds, model_id, model_version, run_id, part_path)
+    n_rows = len(out_df)
+    entry = _partition_entry(part_path, model_alias, model_version, n_rows)
+    print(
+        f"    + Đã ghi {part_name}: {n_rows:,} ô-ngày "
+        f"(suy luận {t_chunk_pred:.2f}s, trung bình = {preds.mean():.2f} µg/m³)"
+    )
+    return entry, out_df["grid_id"].unique()
 
-            chunk = df_year[df_year["month"] == m_num].copy()
-            if len(chunk) == 0:
-                continue
 
-            # Dự đoán
-            t_chunk_start = time.time()
-            preds = predict_batch(model, chunk, feature_list)
-            t_chunk_pred = time.time() - t_chunk_start
-
-            # Đảm bảo không có NaN, null, Infinity
-            if np.isnan(preds).any() or np.isinf(preds).any():
-                raise ValueError(f"Dự đoán tại {part_name} chứa giá trị NaN hoặc Infinity!")
-            if (preds < 0.0).any():
-                raise ValueError(f"Dự đoán tại {part_name} chứa giá trị âm sau khi clip!")
-
-            # Lấy mẫu kiểm chứng ngẫu nhiên (nếu còn cần thu thập)
-            if len(sample_records) < verify_sample_count:
-                sample_indices = np.random.choice(
-                    len(chunk),
-                    size=min(5, len(chunk)),
-                    replace=False,
-                )
-                for idx in sample_indices:
-                    row_data = chunk.iloc[idx]
-                    sample_records.append(
-                        {
-                            "grid_id": str(row_data["grid_id"]),
-                            "date": row_data["date"],
-                            "feature_values": {feat: float(row_data[feat]) for feat in feature_list},
-                            "saved_pred": float(preds[idx]),
-                        }
-                    )
-
-            out_df = pd.DataFrame(
+def _collect_verification_sample(
+    chunk: pd.DataFrame, feature_list: list[str], preds: np.ndarray,
+    sample_records: list[dict[str, Any]], verify_sample_count: int,
+) -> None:
+    """Lưu các dự đoán mẫu cùng đặc trưng để kiểm tra lại sau khi chạy hết tháng."""
+    # Lấy mẫu kiểm chứng ngẫu nhiên (nếu còn cần thu thập)
+    if len(sample_records) < verify_sample_count:
+        sample_indices = np.random.choice(
+            len(chunk),
+            size=min(5, len(chunk)),
+            replace=False,
+        )
+        for idx in sample_indices:
+            row_data = chunk.iloc[idx]
+            sample_records.append(
                 {
-                    "grid_id": chunk["grid_id"].astype(str).to_numpy(),
-                    "date": chunk["date"].to_numpy(),
-                    "model_id": model_id,
-                    "model_version": model_version,
-                    "pm25_pred": preds,
-                    "run_id": run_id,
+                    "grid_id": str(row_data["grid_id"]),
+                    "date": row_data["date"],
+                    "feature_values": {feat: float(row_data[feat]) for feat in feature_list},
+                    "saved_pred": float(preds[idx]),
                 }
             )
 
-            # Sắp xếp theo date, grid_id
-            out_df = out_df.sort_values(["date", "grid_id"]).reset_index(drop=True)
 
-            # Ghi nguyên tử bằng file .tmp rồi rename
-            tmp_path = part_path.with_name(f"{part_name}.tmp")
-            out_table = pa.Table.from_pandas(
-                out_df,
-                schema=PREDICTION_PYARROW_SCHEMA,
-                preserve_index=False,
-            )
-            pq.write_table(out_table, tmp_path, compression="zstd")
+def _write_prediction_partition(
+    chunk: pd.DataFrame, preds: np.ndarray, model_id: str, model_version: str, run_id: str, part_path: Path,
+) -> pd.DataFrame:
+    """Giữ schema và thứ tự đầu ra, chỉ công bố partition khi tệp tạm qua kiểm tra."""
+    part_name = part_path.name
+    out_df = pd.DataFrame(
+        {
+            "grid_id": chunk["grid_id"].astype(str).to_numpy(),
+            "date": chunk["date"].to_numpy(),
+            "model_id": model_id,
+            "model_version": model_version,
+            "pm25_pred": preds,
+            "run_id": run_id,
+        }
+    )
 
-            # Xác nhận file tạm hợp lệ trước khi ghi đè
-            if not verify_partition_file(tmp_path, model_id, model_version):
-                tmp_path.unlink(missing_ok=True)
-                raise RuntimeError(f"Ghi file tạm không hợp lệ cho {part_name}!")
+    # Sắp xếp theo date, grid_id
+    out_df = out_df.sort_values(["date", "grid_id"]).reset_index(drop=True)
 
-            tmp_path.replace(part_path)
-            sha = compute_file_sha256(part_path)
-            n_rows = len(out_df)
-            total_rows_predicted += n_rows
-            total_grids_set.update(out_df["grid_id"].unique())
+    # Ghi nguyên tử bằng file .tmp rồi rename
+    tmp_path = part_path.with_name(f"{part_name}.tmp")
+    out_table = pa.Table.from_pandas(
+        out_df,
+        schema=PREDICTION_PYARROW_SCHEMA,
+        preserve_index=False,
+    )
+    pq.write_table(out_table, tmp_path, compression="zstd")
 
-            partitions_manifest.append(
-                {
-                    "partition_file": part_name,
-                    "relative_path": f"{model_alias}/{model_version}/{part_name}",
-                    "rows": n_rows,
-                    "sha256": sha,
-                    "size_bytes": part_path.stat().st_size,
-                }
-            )
-            print(
-                f"    + Đã ghi {part_name}: {n_rows:,} ô-ngày "
-                f"(suy luận {t_chunk_pred:.2f}s, trung bình = {preds.mean():.2f} µg/m³)"
-            )
+    # Xác nhận file tạm hợp lệ trước khi ghi đè
+    if not verify_partition_file(tmp_path, model_id, model_version):
+        tmp_path.unlink(missing_ok=True)
+        raise RuntimeError(f"Ghi file tạm không hợp lệ cho {part_name}!")
 
-        del df_year
+    tmp_path.replace(part_path)
+    return out_df
 
-    # Đối chiếu mẫu kiểm chứng trực tiếp với model
+
+def _verify_inference_sample(
+    model: XGBRegressor, feature_list: list[str], sample_records: list[dict[str, Any]],
+) -> float:
+    """Dự đoán lại các mẫu và trả sai lệch lớn nhất với giá trị đã lưu."""
     max_sample_diff = 0.0
     if sample_records:
         df_samples = pd.DataFrame([r["feature_values"] for r in sample_records])
@@ -429,11 +425,35 @@ def run_single_model_inference(
         print(f"  + Kiểm tra đối chiếu mẫu ({len(sample_records)} mẫu): Sai lệch lớn nhất = {max_sample_diff}")
         if max_sample_diff > 1e-6:
             raise ValueError(f"Sai lệch đối chiếu mẫu vượt ngưỡng cho phép: {max_sample_diff}")
+    return max_sample_diff
 
-    end_time_utc = datetime.now(timezone.utc)
-    elapsed_seconds = round(time.time() - t_start, 2)
 
-    manifest_data: dict[str, Any] = {
+def _inference_sources(
+    model_dir: Path, data_path: Path, model_sha: str, metadata_sha: str, data_sha: str,
+) -> dict[str, Any]:
+    """Ghi đường dẫn tương đối và checksum để truy vết model và dữ liệu đầu vào."""
+    return {
+        "data": {"path": str(data_path.relative_to(ROOT)).replace("\\", "/"), "sha256": data_sha},
+        "model": {
+            "model_json_path": str((model_dir / "model.json").relative_to(ROOT)).replace("\\", "/"),
+            "model_json_sha256": model_sha,
+            "metadata_json_path": str((model_dir / "metadata.json").relative_to(ROOT)).replace("\\", "/"),
+            "metadata_json_sha256": metadata_sha,
+        },
+    }
+
+
+def _inference_manifest(
+    run_id: str, model_alias: str, metadata: dict[str, Any], sources: dict[str, Any],
+    start_time_utc: datetime, end_time_utc: datetime, elapsed_seconds: float,
+    start_date: date | None, end_date: date | None, min_date_actual: date, max_date_actual: date, num_days: int,
+    num_grids: int, total_rows_predicted: int, sample_count: int, max_sample_diff: float,
+    partitions_manifest: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Kết hợp thống kê, môi trường chạy và danh sách partition theo schema manifest."""
+    model_id, model_version = metadata["model_id"], metadata["model_version"]
+    feature_list = metadata["feature_list"]
+    return {
         "run_id": run_id,
         "model_alias": model_alias,
         "model_id": model_id,
@@ -442,16 +462,8 @@ def run_single_model_inference(
         "started_at_utc": start_time_utc.isoformat(),
         "completed_at_utc": end_time_utc.isoformat(),
         "elapsed_seconds": elapsed_seconds,
-        "source_data": {
-            "path": str(data_path.relative_to(ROOT)).replace("\\", "/"),
-            "sha256": data_file_sha256,
-        },
-        "source_model": {
-            "model_json_path": str((model_dir / "model.json").relative_to(ROOT)).replace("\\", "/"),
-            "model_json_sha256": model_file_sha256,
-            "metadata_json_path": str((model_dir / "metadata.json").relative_to(ROOT)).replace("\\", "/"),
-            "metadata_json_sha256": metadata_file_sha256,
-        },
+        "source_data": sources["data"],
+        "source_model": sources["model"],
         "inference_configuration": {
             "feature_order": feature_list,
             "n_features": len(feature_list),
@@ -466,7 +478,7 @@ def run_single_model_inference(
                 "max_date": str(max_date_actual),
                 "num_days": num_days,
             },
-            "num_grids": len(total_grids_set),
+            "num_grids": num_grids,
             "total_rows": total_rows_predicted,
         },
         "environment": {
@@ -480,22 +492,21 @@ def run_single_model_inference(
             },
         },
         "sample_verification": {
-            "sample_count": len(sample_records),
+            "sample_count": sample_count,
             "max_abs_diff_ug_m3": max_sample_diff,
             "verified": max_sample_diff <= 1e-6,
         },
         "partitions": partitions_manifest,
     }
 
+
+def _write_inference_manifest(target_dir: Path, manifest_data: dict[str, Any]) -> None:
+    """Công bố manifest nguyên tử sau khi tất cả partition đã được kiểm tra."""
     manifest_path = target_dir / "manifest.json"
     tmp_manifest = target_dir / "manifest.json.tmp"
     with tmp_manifest.open("w", encoding="utf-8") as f:
         json.dump(manifest_data, f, ensure_ascii=False, indent=2)
     tmp_manifest.replace(manifest_path)
-
-    print(f"[{model_alias}] Hoàn tất suy luận: {total_rows_predicted:,} dòng trong {elapsed_seconds}s.")
-    print(f"  + Manifest: {manifest_path}")
-    return manifest_data
 
 
 def run_inference(

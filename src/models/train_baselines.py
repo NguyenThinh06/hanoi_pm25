@@ -21,6 +21,7 @@ Huấn luyện model cuối (`train_final_models`):
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -29,7 +30,9 @@ from typing import Any
 import duckdb
 import numpy as np
 import pandas as pd
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.metrics import mean_absolute_error as mean_absolute_error
+from sklearn.metrics import mean_squared_error as mean_squared_error
+from sklearn.metrics import r2_score as r2_score
 from sklearn.model_selection import GroupKFold, KFold
 from xgboost import XGBRegressor
 
@@ -41,110 +44,86 @@ from src.common.config import (
     ROOT,
 )
 from src.common.storage import write_json, write_parquet, write_yaml
+from src.models.contracts import (
+    BASELINE1_FEATURES as BASELINE1_FEATURES,
+)
+from src.models.contracts import (
+    BASELINE2_FEATURES as BASELINE2_FEATURES,
+)
+from src.models.contracts import (
+    CALENDAR_SPATIAL_COLS as CALENDAR_SPATIAL_COLS,
+)
+from src.models.contracts import (
+    DEFAULT_SEED as DEFAULT_SEED,
+)
+from src.models.contracts import (
+    FORBIDDEN_LEAKAGE_COLS as FORBIDDEN_LEAKAGE_COLS,
+)
+from src.models.contracts import (
+    METEO_COLS as METEO_COLS,
+)
+from src.models.contracts import (
+    MISSING_VALUE_POLICY as MISSING_VALUE_POLICY,
+)
+from src.models.contracts import (
+    MODEL_B1_CODE as MODEL_B1_CODE,
+)
+from src.models.contracts import (
+    MODEL_B1_NAME as MODEL_B1_NAME,
+)
+from src.models.contracts import (
+    MODEL_B2_CODE as MODEL_B2_CODE,
+)
+from src.models.contracts import (
+    MODEL_B2_NAME as MODEL_B2_NAME,
+)
+from src.models.contracts import (
+    MODEL_VERSION_DEFAULT as MODEL_VERSION_DEFAULT,
+)
+from src.models.contracts import (
+    POSTPROCESSING_POLICY as POSTPROCESSING_POLICY,
+)
+from src.models.contracts import (
+    RETROSPECTIVE_AVAILABILITY_NOTE as RETROSPECTIVE_AVAILABILITY_NOTE,
+)
+from src.models.contracts import (
+    SATELLITE_COLS as SATELLITE_COLS,
+)
+from src.models.contracts import (
+    TEMPORAL_SPLIT_CUTOFF as TEMPORAL_SPLIT_CUTOFF,
+)
+from src.models.contracts import (
+    XGBOOST_HYPERPARAMS as XGBOOST_HYPERPARAMS,
+)
+from src.models.contracts import (
+    make_xgb_model as make_xgb_model,
+)
+from src.models.contracts import (
+    predict_with_contract as predict_with_contract,
+)
+from src.models.contracts import (
+    prepare_training_dataset as prepare_training_dataset,
+)
+from src.models.contracts import (
+    validate_feature_contract as validate_feature_contract,
+)
+from src.models.metrics import (
+    _compute_cv_breakdown,
+    _metric_pair,
+    _metrics_by_flag,
+    _prediction_arrays,
+    _registry_metric_rows,
+)
+from src.models.metrics import (
+    compute_metrics as compute_metrics,
+)
+from src.models.metrics import (
+    summarize_dataset as summarize_dataset,
+)
 from src.models.registry import (
     build_artifact_entry,
     persist_registry_records,
     to_rel_posix,
-)
-
-MODEL_VERSION_DEFAULT = "v2.0.0-retrospective"
-DEFAULT_SEED = 42
-TEMPORAL_SPLIT_CUTOFF = date(2026, 1, 1)
-
-MODEL_B1_CODE = "Baseline_1_OpenAQ_Meteo"
-MODEL_B1_NAME = "Baseline 1: OpenAQ + Khí tượng"
-MODEL_B2_CODE = "Baseline_2_OpenAQ_Meteo_Sat"
-MODEL_B2_NAME = "Baseline 2: OpenAQ + Khí tượng + Vệ tinh"
-
-CALENDAR_SPATIAL_COLS = [
-    "year",
-    "month",
-    "day_of_week",
-    "day_of_year",
-    "is_weekend",
-    "easting_m",
-    "northing_m",
-]
-
-METEO_COLS = [
-    "temp_2m_c",
-    "dewpoint_2m_c",
-    "rh_pct",
-    "precip_mm",
-    "wind_speed_10m_ms",
-    "wind_u_10m_ms",
-    "wind_v_10m_ms",
-    "wind_persistence",
-    "wind_dir_10m_deg",
-    "surface_pressure_hpa",
-    "blh_mean_m",
-    "blh_min_m",
-    "temp_2m_c_missing",
-    "dewpoint_2m_c_missing",
-    "rh_pct_missing",
-    "precip_mm_missing",
-    "wind_speed_10m_ms_missing",
-    "surface_pressure_hpa_missing",
-    "blh_mean_m_missing",
-    "blh_min_m_missing",
-]
-
-SATELLITE_COLS = [
-    "no2_trop_mol_m2",
-    "co_mol_m2",
-    "o3_mol_m2",
-    "so2_mol_m2",
-    "aod_047",
-    "aod_047_missing",
-    "viirs_radiance",
-]
-
-BASELINE1_FEATURES = CALENDAR_SPATIAL_COLS + METEO_COLS
-BASELINE2_FEATURES = BASELINE1_FEATURES + SATELLITE_COLS
-
-# Danh sách các cột nhãn, thống kê phụ từ nhãn hoặc biến đo tại trạm không được phép lọt vào X
-FORBIDDEN_LEAKAGE_COLS = {
-    "pm25_mean",
-    "pm25_valid_hours",
-    "pm25_std",
-    "pm25_min",
-    "pm25_max",
-    "is_valid_day",
-    "pm10_aq",
-    "no2_aq",
-    "so2_aq",
-    "co_aq",
-    "co2_aq",
-    "o3_aq",
-    "openaq_temperature",
-    "openaq_temperature_missing",
-    "openaq_relativehumidity",
-    "openaq_relativehumidity_missing",
-}
-
-XGBOOST_HYPERPARAMS: dict[str, Any] = {
-    "n_estimators": 500,
-    "learning_rate": 0.05,
-    "max_depth": 6,
-    "min_child_weight": 5,
-    "subsample": 0.8,
-    "colsample_bytree": 0.8,
-    "reg_alpha": 0.5,
-    "reg_lambda": 2.0,
-    "objective": "reg:squarederror",
-    "tree_method": "hist",
-    "n_jobs": 4,
-}
-
-MISSING_VALUE_POLICY = (
-    "Giữ nguyên giá trị NaN của các biến liên tục để thuật toán XGBoost (tree_method='hist') "
-    "tự học hướng rẽ nhánh mặc định, kết hợp các cột cờ nhị phân *_missing (1 = thiếu, 0 = có)."
-)
-POSTPROCESSING_POLICY = "Cắt các dự đoán âm về 0.0 µg/m³: y_pred = np.clip(raw_pred, 0.0, None)."
-RETROSPECTIVE_AVAILABILITY_NOTE = (
-    "Đánh giá phục vụ bài toán ước tính hồi cứu (retrospective estimation) sử dụng đặc trưng khí tượng/vệ tinh "
-    "cùng ngày và VIIRS theo tháng. Dữ liệu nguồn không kèm metadata thời điểm phát hành từng bản ghi, "
-    "nên không khẳng định tính sẵn có thời gian thực (real-time release availability) hay khả năng dự báo ngày mai."
 )
 
 
@@ -160,248 +139,6 @@ def get_git_commit() -> str | None:
         return out or None
     except Exception:
         return None
-
-
-def make_xgb_model(random_state: int = DEFAULT_SEED) -> XGBRegressor:
-    """Khởi tạo mô hình XGBoost chuẩn cho bài toán ước tính PM2.5."""
-    return XGBRegressor(**XGBOOST_HYPERPARAMS, random_state=int(random_state))
-
-
-def validate_feature_contract(df: pd.DataFrame, feature_list: list[str]) -> pd.DataFrame:
-    """
-    Kiểm tra hợp đồng đặc trưng (feature contract) và chống rò rỉ nhãn (leakage audit):
-      1. Không có cột nhãn `pm25_mean`, thống kê phụ của nhãn hoặc cột cảm biến trạm trong `feature_list`.
-      2. Đầy đủ tên cột và giữ nguyên đúng thứ tự cột giữa lúc train và lúc inference.
-      3. Ép kiểu `float64` đồng nhất và giữ nguyên `NaN` theo quy tắc xử lý giá trị thiếu.
-    """
-    if not feature_list:
-        raise ValueError("Danh sách đặc trưng (feature_list) không được rỗng.")
-    if len(set(feature_list)) != len(feature_list):
-        raise ValueError("Danh sách đặc trưng có cột bị lặp tên.")
-
-    leaked = [c for c in feature_list if c in FORBIDDEN_LEAKAGE_COLS or "pm25" in c.lower()]
-    if leaked:
-        raise ValueError(f"Phát hiện rò rỉ nhãn hoặc cột bị cấm trong feature_list: {leaked}")
-
-    missing_cols = [c for c in feature_list if c not in df.columns]
-    if missing_cols:
-        raise ValueError(f"Bảng dữ liệu thiếu các cột đặc trưng bắt buộc: {missing_cols}")
-
-    X = df.loc[:, list(feature_list)].astype("float64")
-    assert list(X.columns) == list(feature_list), "Thứ tự cột đặc trưng không khớp hợp đồng!"
-    return X
-
-
-def predict_with_contract(
-    model: XGBRegressor,
-    df: pd.DataFrame,
-    feature_list: list[str],
-) -> np.ndarray:
-    """Tạo dự đoán với kiểm tra chặt tên/thứ tự đặc trưng và cắt giá trị âm về 0.0."""
-    X = validate_feature_contract(df, feature_list)
-    raw_pred = np.asarray(model.predict(X), dtype="float64")
-    return np.clip(raw_pred, 0.0, None)
-
-
-def prepare_training_dataset(
-    df: pd.DataFrame,
-    valid_days_only: bool = True,
-) -> pd.DataFrame:
-    """
-    Chuẩn bị và kiểm tra tính toàn vẹn của bảng huấn luyện cấp trạm–ngày:
-      - Lọc `is_valid_day == 1` (khi `valid_days_only=True`) và `pm25_mean IS NOT NULL`.
-      - Chuẩn hóa cột `date_id` và `date_parsed`.
-      - Kiểm tra khóa chính `(station_id, date_id)` không null và không trùng lặp.
-      - Sắp xếp tất định theo `(station_id, date_id)` để mọi phép chia tái tạo chính xác 100%.
-    """
-    required_base = {"station_id", "grid_id", "date", "pm25_mean"}
-    missing_base = required_base - set(df.columns)
-    if missing_base:
-        raise ValueError(f"Bảng huấn luyện thiếu các cột định danh/nhãn cơ bản: {sorted(missing_base)}")
-
-    work = df.copy()
-    if valid_days_only and "is_valid_day" in work.columns:
-        work = work[work["is_valid_day"] == 1].copy()
-    work = work[work["pm25_mean"].notna()].copy()
-
-    if len(work) == 0:
-        raise ValueError("Tập dữ liệu huấn luyện sau khi lọc is_valid_day=1 và pm25_mean NOT NULL bị rỗng.")
-
-    work["date_parsed"] = pd.to_datetime(work["date"]).dt.date
-    if "date_id" not in work.columns:
-        work["date_id"] = pd.to_datetime(work["date"]).dt.strftime("%Y%m%d").astype("int32")
-    else:
-        work["date_id"] = work["date_id"].astype("int32")
-
-    if work["station_id"].isna().any() or work["date_id"].isna().any() or work["grid_id"].isna().any():
-        raise ValueError("Phát hiện giá trị NULL ở các cột khóa (station_id, date_id, grid_id).")
-
-    dup_count = int(work.duplicated(subset=["station_id", "date_id"]).sum())
-    if dup_count > 0:
-        raise ValueError(f"Phát hiện {dup_count} dòng trùng khóa chính (station_id, date_id).")
-
-    if "station_name" not in work.columns:
-        work["station_name"] = work["station_id"].astype(str)
-    if "aod_047_missing" not in work.columns:
-        work["aod_047_missing"] = work["aod_047"].isna().astype("int8") if "aod_047" in work.columns else 1
-    else:
-        work["aod_047_missing"] = work["aod_047_missing"].astype("int8")
-
-    # Kiểm tra hợp đồng đặc trưng cho cả 2 baseline ngay từ đầu
-    validate_feature_contract(work, BASELINE1_FEATURES)
-    validate_feature_contract(work, BASELINE2_FEATURES)
-
-    work = work.sort_values(["station_id", "date_id"], kind="mergesort").reset_index(drop=True)
-    return work
-
-
-def summarize_dataset(sub: pd.DataFrame) -> dict[str, Any]:
-    """Tóm tắt số dòng, số trạm, số ô lưới, số ngày riêng biệt và khoảng ngày của một tập dữ liệu."""
-    if len(sub) == 0:
-        return {
-            "n_samples": 0,
-            "n_stations": 0,
-            "n_grids": 0,
-            "n_days": 0,
-            "date_min": None,
-            "date_max": None,
-        }
-    dates = pd.to_datetime(sub["date"]).dt.date
-    return {
-        "n_samples": int(len(sub)),
-        "n_stations": int(sub["station_id"].nunique()),
-        "n_grids": int(sub["grid_id"].nunique()),
-        "n_days": int(dates.nunique()),
-        "date_min": str(dates.min()),
-        "date_max": str(dates.max()),
-    }
-
-
-def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, Any]:
-    """
-    Tính MAE (µg/m³), RMSE (µg/m³), R² theo sklearn và MAPE (%) chỉ trên các dòng có `pm25_mean > 0`.
-    Xử lý rõ nhóm rỗng, nhóm không đủ mẫu/phương sai cho R² và nhóm không có mẫu dương cho MAPE.
-    """
-    y_t = np.asarray(y_true, dtype="float64")
-    y_p = np.asarray(y_pred, dtype="float64")
-    mask = ~np.isnan(y_t) & ~np.isnan(y_p)
-    yt = y_t[mask]
-    yp = y_p[mask]
-
-    if len(yt) == 0:
-        return {
-            "n_samples": 0,
-            "n_mape_samples": 0,
-            "rmse": np.nan,
-            "mae": np.nan,
-            "r2": np.nan,
-            "mape_pct": np.nan,
-            "null_reason": "empty_group",
-        }
-
-    rmse = float(np.sqrt(mean_squared_error(yt, yp)))
-    mae = float(mean_absolute_error(yt, yp))
-
-    reasons: list[str] = []
-    if len(yt) < 2:
-        r2 = np.nan
-        reasons.append("insufficient_samples_for_r2 (n < 2)")
-    elif np.allclose(yt, yt[0]):
-        r2 = np.nan
-        reasons.append("zero_variance_in_y_true_for_r2")
-    else:
-        r2 = round(float(r2_score(yt, yp)), 4)
-
-    pos_mask = yt > 0.0
-    n_mape = int(pos_mask.sum())
-    if n_mape == 0:
-        mape = np.nan
-        reasons.append("no_positive_pm25_mean_for_mape")
-    else:
-        mape = round(float(np.mean(np.abs(yt[pos_mask] - yp[pos_mask]) / yt[pos_mask]) * 100.0), 2)
-
-    return {
-        "n_samples": int(len(yt)),
-        "n_mape_samples": n_mape,
-        "rmse": round(rmse, 4),
-        "mae": round(mae, 4),
-        "r2": r2,
-        "mape_pct": mape,
-        "null_reason": "; ".join(reasons) if reasons else None,
-    }
-
-
-def _json_safe_metric_dict(m: dict[str, Any]) -> dict[str, Any]:
-    """Chuyển các giá trị NaN sang None để ghi JSON hợp chuẩn."""
-    out: dict[str, Any] = {}
-    for k, v in m.items():
-        if isinstance(v, float) and np.isnan(v):
-            out[k] = None
-        else:
-            out[k] = v
-    return out
-
-
-def _compare_pair(m_b1: dict[str, Any], m_b2: dict[str, Any], tol: float = 1e-12) -> dict[str, Any]:
-    """
-    So sánh hai baseline theo quy ước:
-      delta = Metric(Baseline 2) - Metric(Baseline 1)
-      Với MAE và RMSE: delta < 0 nghĩa là Baseline 2 có sai số thấp hơn; delta > 0 nghĩa là Baseline 1 thấp hơn.
-    """
-    mae1, mae2 = m_b1.get("mae"), m_b2.get("mae")
-    rmse1, rmse2 = m_b1.get("rmse"), m_b2.get("rmse")
-    r2_1, r2_2 = m_b1.get("r2"), m_b2.get("r2")
-    mape1, mape2 = m_b1.get("mape_pct"), m_b2.get("mape_pct")
-
-    def _diff(v2: Any, v1: Any, digits: int = 4) -> float | None:
-        if (
-            v1 is None
-            or v2 is None
-            or (isinstance(v1, float) and np.isnan(v1))
-            or (isinstance(v2, float) and np.isnan(v2))
-        ):
-            return None
-        return round(float(v2) - float(v1), digits)
-
-    d_mae = _diff(mae2, mae1, 4)
-    d_rmse = _diff(rmse2, rmse1, 4)
-    d_r2 = _diff(r2_2, r2_1, 4)
-    d_mape = _diff(mape2, mape1, 2)
-
-    def _better_err(d: float | None) -> str | None:
-        if d is None:
-            return None
-        if d > tol:
-            return MODEL_B1_CODE
-        if d < -tol:
-            return MODEL_B2_CODE
-        return "Tie"
-
-    better_mae = _better_err(d_mae)
-    better_rmse = _better_err(d_rmse)
-    if better_mae == MODEL_B1_CODE and better_rmse == MODEL_B1_CODE:
-        winner = MODEL_B1_CODE
-        status = "Baseline_1_Win"
-    elif better_mae == MODEL_B2_CODE and better_rmse == MODEL_B2_CODE:
-        winner = MODEL_B2_CODE
-        status = "Baseline_2_Win"
-    elif better_mae == "Tie" and better_rmse == "Tie":
-        winner = None
-        status = "Tie"
-    else:
-        winner = None
-        status = "Inconclusive"
-
-    return {
-        "delta_mae_b2_minus_b1_ug_m3": d_mae,
-        "delta_rmse_b2_minus_b1_ug_m3": d_rmse,
-        "delta_r2_b2_minus_b1": d_r2,
-        "delta_mape_pct_b2_minus_b1": d_mape,
-        "better_mae_model": better_mae,
-        "better_rmse_model": better_rmse,
-        "winner_model_code": winner,
-        "comparison_status": status,
-    }
 
 
 def _assert_valid_oof(
@@ -448,217 +185,6 @@ def _assert_valid_oof(
             )
 
 
-def _compute_cv_breakdown(oof_df: pd.DataFrame, run_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """
-    Tính đầy đủ bộ chỉ số cho một phép đánh giá CV (Spatial GroupKFold hoặc Random KFold):
-      - Gộp toàn bộ OOF (`overall`)
-      - Macro-MAE không trọng số theo `grid_id` (`macro_by_grid`)
-      - Theo từng fold (`by_fold`)
-      - Theo từng ô lưới `grid_id` (`by_grid`)
-      - Theo nhóm có/thiếu AOD (`by_aod`)
-    Đồng thời trả về danh sách bản ghi cho bảng `fold_metrics` trong registry.
-    """
-    y_all = oof_df["y_true"].to_numpy(dtype="float64")
-    p1_all = oof_df["pred_baseline1"].to_numpy(dtype="float64")
-    p2_all = oof_df["pred_baseline2"].to_numpy(dtype="float64")
-
-    overall_summary = summarize_dataset(oof_df)
-    m1_all = _json_safe_metric_dict(compute_metrics(y_all, p1_all))
-    m2_all = _json_safe_metric_dict(compute_metrics(y_all, p2_all))
-    comp_all = _compare_pair(m1_all, m2_all)
-
-    registry_fold_rows: list[dict[str, Any]] = []
-
-    def _add_reg_row(
-        model_code: str,
-        scope_type: str,
-        scope_id: str,
-        sub_sum: dict[str, Any],
-        m_dict: dict[str, Any],
-        fold_id: int | None = None,
-    ) -> None:
-        registry_fold_rows.append(
-            {
-                "run_id": run_id,
-                "model_code": model_code,
-                "scope_type": scope_type,
-                "scope_id": scope_id,
-                "fold_id": fold_id,
-                "n_samples": sub_sum["n_samples"],
-                "n_mape_samples": m_dict["n_mape_samples"],
-                "n_stations": sub_sum["n_stations"],
-                "n_grids": sub_sum["n_grids"],
-                "n_days": sub_sum["n_days"],
-                "date_min": sub_sum["date_min"],
-                "date_max": sub_sum["date_max"],
-                "mae_ug_m3": m_dict["mae"],
-                "rmse_ug_m3": m_dict["rmse"],
-                "r2": m_dict["r2"],
-                "mape_pct": m_dict["mape_pct"],
-                "null_reason": m_dict["null_reason"],
-            }
-        )
-
-    _add_reg_row(MODEL_B1_CODE, "overall", "ALL", overall_summary, m1_all)
-    _add_reg_row(MODEL_B2_CODE, "overall", "ALL", overall_summary, m2_all)
-
-    # 1. Theo từng fold
-    by_fold: list[dict[str, Any]] = []
-    for fid, grp in oof_df.groupby("fold_id", sort=True):
-        f_sum = summarize_dataset(grp)
-        yf = grp["y_true"].to_numpy(dtype="float64")
-        p1f = grp["pred_baseline1"].to_numpy(dtype="float64")
-        p2f = grp["pred_baseline2"].to_numpy(dtype="float64")
-        m1f = _json_safe_metric_dict(compute_metrics(yf, p1f))
-        m2f = _json_safe_metric_dict(compute_metrics(yf, p2f))
-        comp_f = _compare_pair(m1f, m2f)
-        by_fold.append(
-            {
-                "fold_id": int(fid),
-                **f_sum,
-                "grid_ids": sorted(grp["grid_id"].astype(str).unique()),
-                "baseline1": m1f,
-                "baseline2": m2f,
-                "comparison": comp_f,
-            }
-        )
-        _add_reg_row(MODEL_B1_CODE, "fold", f"fold_{int(fid)}", f_sum, m1f, fold_id=int(fid))
-        _add_reg_row(MODEL_B2_CODE, "fold", f"fold_{int(fid)}", f_sum, m2f, fold_id=int(fid))
-
-    # 2. Theo từng grid_id (phục vụ tính Macro-MAE không trọng số)
-    by_grid_raw: list[dict[str, Any]] = []
-    exact_grid_mae_b1: list[float] = []
-    exact_grid_mae_b2: list[float] = []
-
-    for gid, grp in oof_df.groupby("grid_id", sort=True):
-        g_sum = summarize_dataset(grp)
-        yg = grp["y_true"].to_numpy(dtype="float64")
-        p1g = grp["pred_baseline1"].to_numpy(dtype="float64")
-        p2g = grp["pred_baseline2"].to_numpy(dtype="float64")
-        exact_mae1 = float(mean_absolute_error(yg, p1g))
-        exact_mae2 = float(mean_absolute_error(yg, p2g))
-        exact_grid_mae_b1.append(exact_mae1)
-        exact_grid_mae_b2.append(exact_mae2)
-
-        m1g = _json_safe_metric_dict(compute_metrics(yg, p1g))
-        m2g = _json_safe_metric_dict(compute_metrics(yg, p2g))
-        comp_g = _compare_pair(m1g, m2g)
-        fold_vals = sorted(int(x) for x in grp["fold_id"].unique())
-
-        by_grid_raw.append(
-            {
-                "grid_id": str(gid),
-                "fold_ids": fold_vals,
-                "fold_id": fold_vals[0] if len(fold_vals) == 1 else None,
-                "station_ids": sorted(grp["station_id"].astype(str).unique()),
-                "station_names": sorted(grp["station_name"].astype(str).unique()),
-                **g_sum,
-                "baseline1": m1g,
-                "baseline2": m2g,
-                "comparison": comp_g,
-            }
-        )
-        _add_reg_row(MODEL_B1_CODE, "grid", str(gid), g_sum, m1g, fold_id=fold_vals[0] if len(fold_vals) == 1 else None)
-        _add_reg_row(MODEL_B2_CODE, "grid", str(gid), g_sum, m2g, fold_id=fold_vals[0] if len(fold_vals) == 1 else None)
-
-    by_grid = sorted(by_grid_raw, key=lambda r: (-r["n_samples"], r["grid_id"]))
-
-    macro_mae_b1 = round(float(np.mean(exact_grid_mae_b1)), 4)
-    macro_mae_b2 = round(float(np.mean(exact_grid_mae_b2)), 4)
-    delta_macro_mae = round(float(np.mean(np.array(exact_grid_mae_b2) - np.array(exact_grid_mae_b1))), 4)
-    macro_b1_dict = {
-        "n_samples": overall_summary["n_samples"],
-        "n_mape_samples": m1_all["n_mape_samples"],
-        "mae": macro_mae_b1,
-        "rmse": None,
-        "r2": None,
-        "mape_pct": None,
-        "null_reason": "macro_unweighted_grid_average_defined_for_mae_only",
-    }
-    macro_b2_dict = {
-        "n_samples": overall_summary["n_samples"],
-        "n_mape_samples": m2_all["n_mape_samples"],
-        "mae": macro_mae_b2,
-        "rmse": None,
-        "r2": None,
-        "mape_pct": None,
-        "null_reason": "macro_unweighted_grid_average_defined_for_mae_only",
-    }
-    _add_reg_row(MODEL_B1_CODE, "macro_by_grid", "ALL_GRIDS_UNWEIGHTED", overall_summary, macro_b1_dict)
-    _add_reg_row(MODEL_B2_CODE, "macro_by_grid", "ALL_GRIDS_UNWEIGHTED", overall_summary, macro_b2_dict)
-
-    # 3. Theo nhóm có/thiếu AOD
-    by_aod: dict[str, Any] = {}
-    for aod_key, aod_val in [("aod_available", 0), ("aod_missing", 1)]:
-        sub = oof_df[oof_df["aod_047_missing"] == aod_val]
-        a_sum = summarize_dataset(sub)
-        ya = sub["y_true"].to_numpy(dtype="float64") if len(sub) > 0 else np.array([], dtype="float64")
-        p1a = sub["pred_baseline1"].to_numpy(dtype="float64") if len(sub) > 0 else np.array([], dtype="float64")
-        p2a = sub["pred_baseline2"].to_numpy(dtype="float64") if len(sub) > 0 else np.array([], dtype="float64")
-        m1a = _json_safe_metric_dict(compute_metrics(ya, p1a))
-        m2a = _json_safe_metric_dict(compute_metrics(ya, p2a))
-        by_aod[aod_key] = {
-            **a_sum,
-            "aod_047_missing_flag": aod_val,
-            "baseline1": m1a,
-            "baseline2": m2a,
-            "comparison": _compare_pair(m1a, m2a),
-        }
-        _add_reg_row(MODEL_B1_CODE, "aod_group", aod_key, a_sum, m1a)
-        _add_reg_row(MODEL_B2_CODE, "aod_group", aod_key, a_sum, m2a)
-
-    # Đếm thắng/thua/hòa theo fold và theo grid
-    fold_b1_mae_wins = sum(1 for f in by_fold if f["comparison"]["better_mae_model"] == MODEL_B1_CODE)
-    fold_b2_mae_wins = sum(1 for f in by_fold if f["comparison"]["better_mae_model"] == MODEL_B2_CODE)
-    grid_b1_mae_wins = sum(1 for g in by_grid if g["comparison"]["better_mae_model"] == MODEL_B1_CODE)
-    grid_b2_mae_wins = sum(1 for g in by_grid if g["comparison"]["better_mae_model"] == MODEL_B2_CODE)
-    grid_ties = sum(1 for g in by_grid if g["comparison"]["better_mae_model"] == "Tie")
-
-    metrics_payload = {
-        "unit_mae_rmse": "ug/m3",
-        "mape_definition": "mean(|y_true - y_pred| / y_true) * 100 on rows with pm25_mean > 0",
-        "sign_convention": (
-            "delta = Metric(Baseline 2) - Metric(Baseline 1); "
-            "for MAE/RMSE, delta < 0 means Baseline 2 is better."
-        ),
-        "dataset_summary": overall_summary,
-        "overall": {
-            **overall_summary,
-            "baseline1": m1_all,
-            "baseline2": m2_all,
-            "comparison": comp_all,
-        },
-        "macro_by_grid": {
-            "definition": "Unweighted arithmetic mean of per-grid MAE across all unique grid_ids.",
-            "n_grids": len(by_grid),
-            "baseline1_macro_mae_ug_m3": macro_mae_b1,
-            "baseline2_macro_mae_ug_m3": macro_mae_b2,
-            "delta_macro_mae_b2_minus_b1_ug_m3": delta_macro_mae,
-            "better_macro_mae_model": (
-                MODEL_B1_CODE if delta_macro_mae > 1e-12 else (MODEL_B2_CODE if delta_macro_mae < -1e-12 else "Tie")
-            ),
-        },
-        "win_loss_summary": {
-            "by_fold_mae": {
-                "total_folds": len(by_fold),
-                "baseline1_better": fold_b1_mae_wins,
-                "baseline2_better": fold_b2_mae_wins,
-                "tie": len(by_fold) - fold_b1_mae_wins - fold_b2_mae_wins,
-            },
-            "by_grid_mae": {
-                "total_grids": len(by_grid),
-                "baseline1_better": grid_b1_mae_wins,
-                "baseline2_better": grid_b2_mae_wins,
-                "tie": grid_ties,
-            },
-        },
-        "by_fold": by_fold,
-        "by_grid": by_grid,
-        "by_aod": by_aod,
-    }
-    return metrics_payload, registry_fold_rows
-
-
 def evaluate_spatial_groupkfold(
     df: pd.DataFrame,
     *,
@@ -681,206 +207,10 @@ def evaluate_spatial_groupkfold(
         raise ValueError(
             f"Không đủ số ô lưới khác nhau ({unique_grids}) để chia Spatial GroupKFold với n_splits={n_splits}."
         )
-
-    out_dir = output_dir or (OUTPUTS / "evaluation" / "spatial_groupkfold")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    eval_run_id = run_id or f"eval_spatial_groupkfold_s{seed}_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
-
-    y = work["pm25_mean"].to_numpy(dtype="float64")
-    X_b1 = validate_feature_contract(work, BASELINE1_FEATURES)
-    X_b2 = validate_feature_contract(work, BASELINE2_FEATURES)
-    groups = work["grid_id"].to_numpy()
-
-    gkf = GroupKFold(n_splits=n_splits)
-    pred_b1 = np.full(len(work), np.nan, dtype="float64")
-    pred_b2 = np.full(len(work), np.nan, dtype="float64")
-    fold_ids = np.full(len(work), -1, dtype="int32")
-    seen_counts = np.zeros(len(work), dtype="int32")
-
-    for fold_idx, (tr_idx, val_idx) in enumerate(gkf.split(work, y, groups=groups)):
-        tr_grids = set(groups[tr_idx])
-        val_grids = set(groups[val_idx])
-        if not tr_grids.isdisjoint(val_grids):
-            raise AssertionError(
-                f"Spatial leakage ở fold {fold_idx}: train_grid_ids ∩ validation_grid_ids = {tr_grids & val_grids}"
-            )
-
-        m1 = make_xgb_model(seed)
-        m1.fit(X_b1.iloc[tr_idx], y[tr_idx])
-        pred_b1[val_idx] = np.clip(m1.predict(X_b1.iloc[val_idx]), 0.0, None)
-
-        m2 = make_xgb_model(seed)
-        m2.fit(X_b2.iloc[tr_idx], y[tr_idx])
-        pred_b2[val_idx] = np.clip(m2.predict(X_b2.iloc[val_idx]), 0.0, None)
-
-        fold_ids[val_idx] = int(fold_idx)
-        seen_counts[val_idx] += 1
-
-    assert np.all(seen_counts == 1), "Mỗi dòng phải xuất hiện trong validation đúng 1 lần!"
-
-    pred_df = pd.DataFrame(
-        {
-            "fold_id": fold_ids,
-            "station_id": work["station_id"].to_numpy(),
-            "station_name": work["station_name"].to_numpy(),
-            "grid_id": work["grid_id"].to_numpy(),
-            "date": work["date"].to_numpy(),
-            "date_id": work["date_id"].to_numpy(),
-            "y_true": y,
-            "pm25_mean": y,
-            "pred_baseline1": pred_b1,
-            "pred_baseline2": pred_b2,
-            "aod_047_missing": work["aod_047_missing"].to_numpy(dtype="int8"),
-        }
+    return _run_kfold_evaluation(
+        work, grouped=True, output_dir=output_dir, n_splits=n_splits,
+        seed=seed, valid_days_only=valid_days_only, run_id=run_id,
     )
-    _assert_valid_oof(work, pred_df, require_disjoint_grids_per_fold=True)
-
-    fold_assign_df = pd.DataFrame(
-        {
-            "row_index": np.arange(len(work), dtype="int32"),
-            "station_id": work["station_id"].to_numpy(),
-            "date_id": work["date_id"].to_numpy(),
-            "date": work["date"].to_numpy(),
-            "grid_id": work["grid_id"].to_numpy(),
-            "fold_id": fold_ids,
-        }
-    )
-
-    metrics_payload, reg_fold_rows = _compute_cv_breakdown(pred_df, eval_run_id)
-    metrics_payload["evaluation_method"] = "spatial_groupkfold"
-    metrics_payload["method_role"] = "primary"
-    metrics_payload["run_id"] = eval_run_id
-
-    config_payload = {
-        "evaluation_method": "spatial_groupkfold",
-        "method_role": "primary",
-        "splitter": {"class": "GroupKFold", "n_splits": int(n_splits), "group_col": "grid_id"},
-        "random_seed": int(seed),
-        "valid_days_only": bool(valid_days_only),
-        "label_col": "pm25_mean",
-        "primary_key": ["station_id", "date_id"],
-        "baseline1_features": BASELINE1_FEATURES,
-        "baseline2_features": BASELINE2_FEATURES,
-        "xgboost_params": {**XGBOOST_HYPERPARAMS, "random_state": int(seed)},
-        "missing_value_policy": MISSING_VALUE_POLICY,
-        "postprocessing_policy": POSTPROCESSING_POLICY,
-    }
-
-    metrics_path = out_dir / "metrics.json"
-    preds_path = out_dir / "predictions.parquet"
-    folds_path = out_dir / "fold_assignments.parquet"
-    config_path = out_dir / "config.yaml"
-    meta_path = out_dir / "metadata.json"
-
-    write_json(metrics_payload, metrics_path)
-    write_parquet(pred_df, preds_path)
-    write_parquet(fold_assign_df, folds_path)
-    write_yaml(config_payload, config_path)
-
-    git_commit = get_git_commit()
-    metadata_payload = {
-        "run_id": eval_run_id,
-        "evaluation_method": "spatial_groupkfold",
-        "method_role": "primary",
-        "question_answered": "Mô hình ước tính PM2.5 ra sao ở các ô lưới không có nhãn trạm trong tập huấn luyện?",
-        "random_seed": int(seed),
-        "n_splits": int(n_splits),
-        "executed_at_utc": datetime.now(timezone.utc).isoformat(),
-        "git_commit": git_commit,
-        "dataset_summary": metrics_payload["dataset_summary"],
-        "baseline1_features": BASELINE1_FEATURES,
-        "baseline2_features": BASELINE2_FEATURES,
-        "xgboost_params": {**XGBOOST_HYPERPARAMS, "random_state": int(seed)},
-        "leakage_audit": {
-            "disjoint_grid_ids_per_fold_verified": True,
-            "unique_station_date_key_verified": True,
-            "single_oof_prediction_per_row_verified": True,
-            "forbidden_label_and_station_cols_excluded": True,
-        },
-        "limitations": [
-            (
-                "GroupKFold theo grid_id không có vùng đệm không gian (spatial buffer); "
-                "các ô lân cận và cùng ngày vẫn có tương quan khí tượng/vệ tinh."
-            ),
-            RETROSPECTIVE_AVAILABILITY_NOTE,
-        ],
-        "artifacts": {
-            "metrics_json": to_rel_posix(metrics_path),
-            "predictions_parquet": to_rel_posix(preds_path),
-            "fold_assignments_parquet": to_rel_posix(folds_path),
-            "config_yaml": to_rel_posix(config_path),
-            "metadata_json": to_rel_posix(meta_path),
-        },
-    }
-    write_json(metadata_payload, meta_path)
-
-    run_record = {
-        "run_id": eval_run_id,
-        "evaluation_method": "spatial_groupkfold",
-        "method_role": "primary",
-        "random_seed": int(seed),
-        "n_splits": int(n_splits),
-        **metrics_payload["dataset_summary"],
-        "winner_model_code": metrics_payload["overall"]["comparison"]["winner_model_code"],
-        "comparison_status": metrics_payload["overall"]["comparison"]["comparison_status"],
-        "baseline1_metrics": metrics_payload["overall"]["baseline1"],
-        "baseline2_metrics": metrics_payload["overall"]["baseline2"],
-        "xgboost_params": {**XGBOOST_HYPERPARAMS, "random_state": int(seed)},
-        "baseline1_features": BASELINE1_FEATURES,
-        "baseline2_features": BASELINE2_FEATURES,
-        "git_commit": git_commit,
-        "output_dir": to_rel_posix(out_dir),
-        "created_at": metadata_payload["executed_at_utc"],
-    }
-    artifact_entries = [
-        build_artifact_entry(
-            artifact_id=f"{eval_run_id}:metrics_json",
-            owner_type="evaluation_run",
-            evaluation_run_id=eval_run_id,
-            artifact_kind="metrics_json",
-            artifact_path=metrics_path,
-        ),
-        build_artifact_entry(
-            artifact_id=f"{eval_run_id}:predictions_parquet",
-            owner_type="evaluation_run",
-            evaluation_run_id=eval_run_id,
-            artifact_kind="predictions_parquet",
-            artifact_path=preds_path,
-            row_count=len(pred_df),
-        ),
-        build_artifact_entry(
-            artifact_id=f"{eval_run_id}:fold_assignments_parquet",
-            owner_type="evaluation_run",
-            evaluation_run_id=eval_run_id,
-            artifact_kind="fold_assignments_parquet",
-            artifact_path=folds_path,
-            row_count=len(fold_assign_df),
-        ),
-        build_artifact_entry(
-            artifact_id=f"{eval_run_id}:config_yaml",
-            owner_type="evaluation_run",
-            evaluation_run_id=eval_run_id,
-            artifact_kind="config_yaml",
-            artifact_path=config_path,
-        ),
-        build_artifact_entry(
-            artifact_id=f"{eval_run_id}:metadata_json",
-            owner_type="evaluation_run",
-            evaluation_run_id=eval_run_id,
-            artifact_kind="metadata_json",
-            artifact_path=meta_path,
-        ),
-    ]
-
-    return {
-        "metrics": metrics_payload,
-        "predictions": pred_df,
-        "fold_assignments": fold_assign_df,
-        "metadata": metadata_payload,
-        "registry_run": run_record,
-        "registry_fold_metrics": reg_fold_rows,
-        "registry_artifacts": artifact_entries,
-    }
 
 
 def evaluate_random_kfold(
@@ -903,22 +233,42 @@ def evaluate_random_kfold(
     work = prepare_training_dataset(df, valid_days_only=valid_days_only)
     if len(work) < n_splits:
         raise ValueError(f"Không đủ số dòng ({len(work)}) để chia Random KFold với n_splits={n_splits}.")
+    return _run_kfold_evaluation(
+        work, grouped=False, output_dir=output_dir, n_splits=n_splits,
+        seed=seed, valid_days_only=valid_days_only, run_id=run_id,
+    )
 
-    out_dir = output_dir or (OUTPUTS / "evaluation" / "random_kfold")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    eval_run_id = run_id or f"eval_random_kfold_s{seed}_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
 
+def _fit_kfold_predictions(
+    work: pd.DataFrame,
+    *,
+    grouped: bool,
+    n_splits: int,
+    seed: int,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Khớp hai baseline từng fold và kiểm tra mỗi dòng có đúng một dự đoán OOF."""
     y = work["pm25_mean"].to_numpy(dtype="float64")
     X_b1 = validate_feature_contract(work, BASELINE1_FEATURES)
     X_b2 = validate_feature_contract(work, BASELINE2_FEATURES)
-
-    kf = KFold(n_splits=n_splits, shuffle=True, random_state=seed)
+    groups = work["grid_id"].to_numpy() if grouped else None
+    if groups is not None:
+        splits = GroupKFold(n_splits=n_splits).split(work, y, groups=groups)
+    else:
+        splits = KFold(n_splits=n_splits, shuffle=True, random_state=seed).split(work)
     pred_b1 = np.full(len(work), np.nan, dtype="float64")
     pred_b2 = np.full(len(work), np.nan, dtype="float64")
     fold_ids = np.full(len(work), -1, dtype="int32")
     seen_counts = np.zeros(len(work), dtype="int32")
 
-    for fold_idx, (tr_idx, val_idx) in enumerate(kf.split(work)):
+    for fold_idx, (tr_idx, val_idx) in enumerate(splits):
+        if groups is not None:
+            tr_grids = set(groups[tr_idx])
+            val_grids = set(groups[val_idx])
+            if not tr_grids.isdisjoint(val_grids):
+                raise AssertionError(
+                    f"Spatial leakage ở fold {fold_idx}: train_grid_ids ∩ validation_grid_ids = {tr_grids & val_grids}"
+                )
+
         m1 = make_xgb_model(seed)
         m1.fit(X_b1.iloc[tr_idx], y[tr_idx])
         pred_b1[val_idx] = np.clip(m1.predict(X_b1.iloc[val_idx]), 0.0, None)
@@ -947,9 +297,13 @@ def evaluate_random_kfold(
             "aod_047_missing": work["aod_047_missing"].to_numpy(dtype="int8"),
         }
     )
-    _assert_valid_oof(work, pred_df, require_disjoint_grids_per_fold=False)
+    _assert_valid_oof(work, pred_df, require_disjoint_grids_per_fold=grouped)
+    return pred_df, _fold_assignments(work, fold_ids)
 
-    fold_assign_df = pd.DataFrame(
+
+def _fold_assignments(work: pd.DataFrame, fold_ids: np.ndarray) -> pd.DataFrame:
+    """Gắn fold vào từng khóa trạm–ngày theo đúng thứ tự đã đánh giá."""
+    return pd.DataFrame(
         {
             "row_index": np.arange(len(work), dtype="int32"),
             "station_id": work["station_id"].to_numpy(),
@@ -960,60 +314,29 @@ def evaluate_random_kfold(
         }
     )
 
-    metrics_payload, reg_fold_rows = _compute_cv_breakdown(pred_df, eval_run_id)
-    metrics_payload["evaluation_method"] = "random_kfold"
-    metrics_payload["method_role"] = "reference_benchmark"
-    metrics_payload["run_id"] = eval_run_id
 
-    config_payload = {
-        "evaluation_method": "random_kfold",
-        "method_role": "reference_benchmark",
-        "splitter": {"class": "KFold", "n_splits": int(n_splits), "shuffle": True, "random_state": int(seed)},
-        "random_seed": int(seed),
-        "valid_days_only": bool(valid_days_only),
-        "label_col": "pm25_mean",
-        "primary_key": ["station_id", "date_id"],
-        "baseline1_features": BASELINE1_FEATURES,
-        "baseline2_features": BASELINE2_FEATURES,
-        "xgboost_params": {**XGBOOST_HYPERPARAMS, "random_state": int(seed)},
-        "missing_value_policy": MISSING_VALUE_POLICY,
-        "postprocessing_policy": POSTPROCESSING_POLICY,
-    }
-
-    metrics_path = out_dir / "metrics.json"
-    preds_path = out_dir / "predictions.parquet"
-    folds_path = out_dir / "fold_assignments.parquet"
-    config_path = out_dir / "config.yaml"
-    meta_path = out_dir / "metadata.json"
-
-    write_json(metrics_payload, metrics_path)
-    write_parquet(pred_df, preds_path)
-    write_parquet(fold_assign_df, folds_path)
-    write_yaml(config_payload, config_path)
-
-    git_commit = get_git_commit()
-    metadata_payload = {
-        "run_id": eval_run_id,
-        "evaluation_method": "random_kfold",
-        "method_role": "reference_benchmark",
-        "question_answered": (
-            "Mô hình khớp/nội suy ra sao khi cho phép các ngày lân cận của cùng trạm/ô xuất hiện trong tập train?"
-        ),
-        "random_seed": int(seed),
-        "n_splits": int(n_splits),
-        "executed_at_utc": datetime.now(timezone.utc).isoformat(),
-        "git_commit": git_commit,
-        "dataset_summary": metrics_payload["dataset_summary"],
-        "baseline1_features": BASELINE1_FEATURES,
-        "baseline2_features": BASELINE2_FEATURES,
-        "xgboost_params": {**XGBOOST_HYPERPARAMS, "random_state": int(seed)},
-        "leakage_audit": {
-            "disjoint_grid_ids_per_fold_verified": False,
-            "unique_station_date_key_verified": True,
-            "single_oof_prediction_per_row_verified": True,
-            "forbidden_label_and_station_cols_excluded": True,
-        },
-        "limitations": [
+def _kfold_description(grouped: bool, n_splits: int, seed: int) -> tuple[str, str, dict, str, list[str]]:
+    """Giữ riêng mô tả và tham số chia fold của hai phép đánh giá."""
+    if grouped:
+        return (
+            "spatial_groupkfold",
+            "primary",
+            {"class": "GroupKFold", "n_splits": int(n_splits), "group_col": "grid_id"},
+            "Mô hình ước tính PM2.5 ra sao ở các ô lưới không có nhãn trạm trong tập huấn luyện?",
+            [
+                (
+                    "GroupKFold theo grid_id không có vùng đệm không gian (spatial buffer); "
+                    "các ô lân cận và cùng ngày vẫn có tương quan khí tượng/vệ tinh."
+                ),
+                RETROSPECTIVE_AVAILABILITY_NOTE,
+            ],
+        )
+    return (
+        "random_kfold",
+        "reference_benchmark",
+        {"class": "KFold", "n_splits": int(n_splits), "shuffle": True, "random_state": int(seed)},
+        "Mô hình khớp/nội suy ra sao khi cho phép các ngày lân cận của cùng trạm/ô xuất hiện trong tập train?",
+        [
             (
                 "Random KFold chia ngẫu nhiên theo từng dòng: cùng grid_id, station_id "
                 "và các ngày liền kề nằm ở cả train lẫn validation."
@@ -1024,20 +347,112 @@ def evaluate_random_kfold(
             ),
             RETROSPECTIVE_AVAILABILITY_NOTE,
         ],
-        "artifacts": {
-            "metrics_json": to_rel_posix(metrics_path),
-            "predictions_parquet": to_rel_posix(preds_path),
-            "fold_assignments_parquet": to_rel_posix(folds_path),
-            "config_yaml": to_rel_posix(config_path),
-            "metadata_json": to_rel_posix(meta_path),
-        },
-    }
-    write_json(metadata_payload, meta_path)
+    )
 
-    run_record = {
+
+def _write_evaluation_outputs(
+    out_dir: Path,
+    metrics: dict[str, Any],
+    predictions: pd.DataFrame,
+    assignments: pd.DataFrame,
+    assignment_kind: str,
+    config: dict[str, Any],
+) -> dict[str, Path]:
+    """Ghi chỉ số, OOF/validation, cách chia tập và config theo định dạng công bố."""
+    paths = {
+        "metrics_json": out_dir / "metrics.json",
+        "predictions_parquet": out_dir / "predictions.parquet",
+        assignment_kind: out_dir / f"{assignment_kind.removesuffix('_parquet')}.parquet",
+        "config_yaml": out_dir / "config.yaml",
+        "metadata_json": out_dir / "metadata.json",
+    }
+    write_json(metrics, paths["metrics_json"])
+    write_parquet(predictions, paths["predictions_parquet"])
+    write_parquet(assignments, paths[assignment_kind])
+    write_yaml(config, paths["config_yaml"])
+    return paths
+
+
+def _evaluation_artifacts(
+    run_id: str,
+    paths: dict[str, Path],
+    predictions_count: int,
+    assignments_count: int,
+) -> list[dict[str, Any]]:
+    """Lập registry artifact sau khi các tệp đánh giá đã được ghi đầy đủ."""
+    return [
+        build_artifact_entry(
+            artifact_id=f"{run_id}:{kind}",
+            owner_type="evaluation_run",
+            evaluation_run_id=run_id,
+            artifact_kind=kind,
+            artifact_path=path,
+            row_count=(
+                predictions_count
+                if kind == "predictions_parquet"
+                else assignments_count
+                if kind in {"fold_assignments_parquet", "split_assignments_parquet"}
+                else None
+            ),
+        )
+        for kind, path in paths.items()
+    ]
+
+
+def _kfold_metadata(
+    metrics_payload: dict[str, Any],
+    paths: dict[str, Path],
+    grouped: bool,
+    question_answered: str,
+    limitations: list[str],
+    n_splits: int,
+    seed: int,
+) -> dict[str, Any]:
+    """Gắn điều kiện đánh giá, kết quả audit và đường dẫn cho lần chạy KFold."""
+    eval_run_id = metrics_payload["run_id"]
+    method = metrics_payload["evaluation_method"]
+    role = metrics_payload["method_role"]
+    git_commit = get_git_commit()
+    return {
         "run_id": eval_run_id,
-        "evaluation_method": "random_kfold",
-        "method_role": "reference_benchmark",
+        "evaluation_method": method,
+        "method_role": role,
+        "question_answered": question_answered,
+        "random_seed": int(seed),
+        "n_splits": int(n_splits),
+        "executed_at_utc": datetime.now(timezone.utc).isoformat(),
+        "git_commit": git_commit,
+        "dataset_summary": metrics_payload["dataset_summary"],
+        "baseline1_features": BASELINE1_FEATURES,
+        "baseline2_features": BASELINE2_FEATURES,
+        "xgboost_params": {**XGBOOST_HYPERPARAMS, "random_state": int(seed)},
+        "leakage_audit": {
+            "disjoint_grid_ids_per_fold_verified": grouped,
+            "unique_station_date_key_verified": True,
+            "single_oof_prediction_per_row_verified": True,
+            "forbidden_label_and_station_cols_excluded": True,
+        },
+        "limitations": limitations,
+        "artifacts": {kind: to_rel_posix(path) for kind, path in paths.items()},
+    }
+
+
+def _kfold_run_record(
+    metadata_payload: dict[str, Any],
+    metrics_payload: dict[str, Any],
+    out_dir: Path,
+    n_splits: int,
+    seed: int,
+) -> dict[str, Any]:
+    """Chuyển kết quả KFold thành bản ghi tổng hợp cho registry."""
+    eval_run_id = metadata_payload["run_id"]
+    method = metadata_payload["evaluation_method"]
+    role = metadata_payload["method_role"]
+    git_commit = metadata_payload["git_commit"]
+    return {
+        "run_id": eval_run_id,
+        "evaluation_method": method,
+        "method_role": role,
         "random_seed": int(seed),
         "n_splits": int(n_splits),
         **metrics_payload["dataset_summary"],
@@ -1052,54 +467,60 @@ def evaluate_random_kfold(
         "output_dir": to_rel_posix(out_dir),
         "created_at": metadata_payload["executed_at_utc"],
     }
-    artifact_entries = [
-        build_artifact_entry(
-            artifact_id=f"{eval_run_id}:metrics_json",
-            owner_type="evaluation_run",
-            evaluation_run_id=eval_run_id,
-            artifact_kind="metrics_json",
-            artifact_path=metrics_path,
-        ),
-        build_artifact_entry(
-            artifact_id=f"{eval_run_id}:predictions_parquet",
-            owner_type="evaluation_run",
-            evaluation_run_id=eval_run_id,
-            artifact_kind="predictions_parquet",
-            artifact_path=preds_path,
-            row_count=len(pred_df),
-        ),
-        build_artifact_entry(
-            artifact_id=f"{eval_run_id}:fold_assignments_parquet",
-            owner_type="evaluation_run",
-            evaluation_run_id=eval_run_id,
-            artifact_kind="fold_assignments_parquet",
-            artifact_path=folds_path,
-            row_count=len(fold_assign_df),
-        ),
-        build_artifact_entry(
-            artifact_id=f"{eval_run_id}:config_yaml",
-            owner_type="evaluation_run",
-            evaluation_run_id=eval_run_id,
-            artifact_kind="config_yaml",
-            artifact_path=config_path,
-        ),
-        build_artifact_entry(
-            artifact_id=f"{eval_run_id}:metadata_json",
-            owner_type="evaluation_run",
-            evaluation_run_id=eval_run_id,
-            artifact_kind="metadata_json",
-            artifact_path=meta_path,
-        ),
-    ]
 
+
+def _run_kfold_evaluation(
+    work: pd.DataFrame,
+    *,
+    grouped: bool,
+    output_dir: Path | None,
+    n_splits: int,
+    seed: int,
+    valid_days_only: bool,
+    run_id: str | None,
+) -> dict[str, Any]:
+    """Chạy bộ khung CV chung, từ chia fold tới ghi kết quả và bản ghi registry."""
+    method, role, splitter, question_answered, limitations = _kfold_description(grouped, n_splits, seed)
+    out_dir = output_dir or (OUTPUTS / "evaluation" / method)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    eval_run_id = run_id or f"eval_{method}_s{seed}_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+
+    pred_df, fold_assign_df = _fit_kfold_predictions(work, grouped=grouped, n_splits=n_splits, seed=seed)
+    metrics_payload, reg_fold_rows = _compute_cv_breakdown(pred_df, eval_run_id)
+    metrics_payload.update(evaluation_method=method, method_role=role, run_id=eval_run_id)
+    config_payload = {
+        "evaluation_method": method,
+        "method_role": role,
+        "splitter": splitter,
+        "random_seed": int(seed),
+        "valid_days_only": bool(valid_days_only),
+        "label_col": "pm25_mean",
+        "primary_key": ["station_id", "date_id"],
+        "baseline1_features": BASELINE1_FEATURES,
+        "baseline2_features": BASELINE2_FEATURES,
+        "xgboost_params": {**XGBOOST_HYPERPARAMS, "random_state": int(seed)},
+        "missing_value_policy": MISSING_VALUE_POLICY,
+        "postprocessing_policy": POSTPROCESSING_POLICY,
+    }
+
+    paths = _write_evaluation_outputs(
+        out_dir,
+        metrics_payload,
+        pred_df,
+        fold_assign_df,
+        "fold_assignments_parquet",
+        config_payload,
+    )
+    metadata = _kfold_metadata(metrics_payload, paths, grouped, question_answered, limitations, n_splits, seed)
+    write_json(metadata, paths["metadata_json"])
     return {
         "metrics": metrics_payload,
         "predictions": pred_df,
         "fold_assignments": fold_assign_df,
-        "metadata": metadata_payload,
-        "registry_run": run_record,
+        "metadata": metadata,
+        "registry_run": _kfold_run_record(metadata, metrics_payload, out_dir, n_splits, seed),
         "registry_fold_metrics": reg_fold_rows,
-        "registry_artifacts": artifact_entries,
+        "registry_artifacts": _evaluation_artifacts(eval_run_id, paths, len(pred_df), len(fold_assign_df)),
     }
 
 
@@ -1120,6 +541,38 @@ def evaluate_temporal_split(
       - Tính metric tổng thể, theo nhóm có/thiếu AOD (`aod_047_missing`), theo trạm đã biết/chưa biết và theo từng trạm.
     """
     work = prepare_training_dataset(df, valid_days_only=valid_days_only)
+    train_df, val_df, val_mask = _split_temporal_data(work, cutoff_date)
+    out_dir = output_dir or (OUTPUTS / "evaluation" / "temporal_split")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    eval_run_id = run_id or f"eval_temporal_split_s{seed}_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+
+    pred_df = _predict_temporal_split(train_df, val_df, seed)
+    split_assign_df = _temporal_assignments(work, val_mask)
+    metrics, rows = _compute_temporal_breakdown(work, train_df, val_df, pred_df, cutoff_date, eval_run_id)
+    config = _temporal_config(cutoff_date, metrics["split_boundary"]["max_validation_date"], seed, valid_days_only)
+    paths = _write_evaluation_outputs(
+        out_dir,
+        metrics,
+        pred_df,
+        split_assign_df,
+        "split_assignments_parquet",
+        config,
+    )
+    metadata = _temporal_metadata(metrics, paths, seed)
+    write_json(metadata, paths["metadata_json"])
+    return {
+        "metrics": metrics,
+        "predictions": pred_df,
+        "split_assignments": split_assign_df,
+        "metadata": metadata,
+        "registry_run": _temporal_run_record(metadata, metrics, out_dir, seed),
+        "registry_fold_metrics": rows,
+        "registry_artifacts": _evaluation_artifacts(eval_run_id, paths, len(pred_df), len(split_assign_df)),
+    }
+
+
+def _split_temporal_data(work: pd.DataFrame, cutoff_date: date) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series]:
+    """Chia bảng theo mốc ngày, kiểm tra train và validation không chồng thời gian."""
     train_mask = work["date_parsed"] < cutoff_date
     val_mask = work["date_parsed"] >= cutoff_date
 
@@ -1133,16 +586,15 @@ def evaluate_temporal_split(
 
     max_train_date = max(train_df["date_parsed"])
     min_val_date = min(val_df["date_parsed"])
-    max_val_date = max(val_df["date_parsed"])
     if not (max_train_date < min_val_date):
         raise AssertionError(
             f"Temporal leakage: max(train_date)={max_train_date} không nhỏ hơn min(validation_date)={min_val_date}!"
         )
+    return train_df, val_df, val_mask
 
-    out_dir = output_dir or (OUTPUTS / "evaluation" / "temporal_split")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    eval_run_id = run_id or f"eval_temporal_split_s{seed}_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
 
+def _predict_temporal_split(train_df: pd.DataFrame, val_df: pd.DataFrame, seed: int) -> pd.DataFrame:
+    """Khớp hai mô hình trên train và trả dự đoán chỉ cho validation."""
     y_tr = train_df["pm25_mean"].to_numpy(dtype="float64")
     X_tr_b1 = validate_feature_contract(train_df, BASELINE1_FEATURES)
     X_tr_b2 = validate_feature_contract(train_df, BASELINE2_FEATURES)
@@ -1156,9 +608,6 @@ def evaluate_temporal_split(
     pred_b2 = predict_with_contract(m2, val_df, BASELINE2_FEATURES)
 
     train_stations = set(train_df["station_id"].unique())
-    val_stations = set(val_df["station_id"].unique())
-    known_val_stations = sorted(str(s) for s in (val_stations & train_stations))
-    unseen_val_stations = sorted(str(s) for s in (val_stations - train_stations))
     is_known_station = val_df["station_id"].isin(train_stations).astype("int8").to_numpy()
     aod_missing = val_df["aod_047_missing"].to_numpy(dtype="int8")
     y_val = val_df["pm25_mean"].to_numpy(dtype="float64")
@@ -1179,8 +628,12 @@ def evaluate_temporal_split(
         }
     )
     assert int(pred_df.duplicated(subset=["station_id", "date_id"]).sum()) == 0, "Trùng khóa trong validation!"
+    return pred_df
 
-    split_assign_df = pd.DataFrame(
+
+def _temporal_assignments(work: pd.DataFrame, val_mask: pd.Series) -> pd.DataFrame:
+    """Gắn nhãn train/validation cho mỗi dòng trong bảng đã chuẩn hóa."""
+    return pd.DataFrame(
         {
             "row_index": np.arange(len(work), dtype="int32"),
             "station_id": work["station_id"].to_numpy(),
@@ -1191,114 +644,43 @@ def evaluate_temporal_split(
         }
     )
 
-    train_sum = summarize_dataset(train_df)
-    val_sum = summarize_dataset(val_df)
-    full_sum = summarize_dataset(work)
 
-    m1_all = _json_safe_metric_dict(compute_metrics(y_val, pred_b1))
-    m2_all = _json_safe_metric_dict(compute_metrics(y_val, pred_b2))
-    comp_all = _compare_pair(m1_all, m2_all)
+def _station_overlap(train_df: pd.DataFrame, val_df: pd.DataFrame, is_known_station: np.ndarray) -> dict[str, Any]:
+    """Tóm tắt mức độ trùng trạm để giải thích phạm vi của phép chia thời gian."""
+    train_stations = set(train_df["station_id"].unique())
+    val_stations = set(val_df["station_id"].unique())
+    known_val_stations = sorted(str(s) for s in (val_stations & train_stations))
+    unseen_val_stations = sorted(str(s) for s in (val_stations - train_stations))
+    return {
+        "validation_total_stations": len(val_stations),
+        "validation_stations_seen_in_train_count": len(known_val_stations),
+        "validation_stations_unseen_in_train_count": len(unseen_val_stations),
+        "validation_stations_seen_in_train": known_val_stations,
+        "validation_stations_unseen_in_train": unseen_val_stations,
+        "validation_rows_from_known_stations": int((is_known_station == 1).sum()),
+        "validation_rows_from_unseen_stations": int((is_known_station == 0).sum()),
+    }
 
-    reg_fold_rows: list[dict[str, Any]] = []
 
-    def _add_reg_row(
-        model_code: str,
-        scope_type: str,
-        scope_id: str,
-        sub_sum: dict[str, Any],
-        m_dict: dict[str, Any],
-    ) -> None:
-        reg_fold_rows.append(
-            {
-                "run_id": eval_run_id,
-                "model_code": model_code,
-                "scope_type": scope_type,
-                "scope_id": scope_id,
-                "fold_id": 0,
-                "n_samples": sub_sum["n_samples"],
-                "n_mape_samples": m_dict["n_mape_samples"],
-                "n_stations": sub_sum["n_stations"],
-                "n_grids": sub_sum["n_grids"],
-                "n_days": sub_sum["n_days"],
-                "date_min": sub_sum["date_min"],
-                "date_max": sub_sum["date_max"],
-                "mae_ug_m3": m_dict["mae"],
-                "rmse_ug_m3": m_dict["rmse"],
-                "r2": m_dict["r2"],
-                "mape_pct": m_dict["mape_pct"],
-                "null_reason": m_dict["null_reason"],
-            }
-        )
+def _temporal_boundary(train_df: pd.DataFrame, val_df: pd.DataFrame, cutoff_date: date) -> dict[str, Any]:
+    """Ghi mốc chia và các đầu mút thực tế đã qua kiểm tra thời gian."""
+    max_train_date = max(train_df["date_parsed"])
+    validation_dates = val_df["date_parsed"]
+    min_val_date, max_val_date = min(validation_dates), max(validation_dates)
+    return {
+        "cutoff_date": str(cutoff_date),
+        "train_rule": f"date < {cutoff_date}",
+        "validation_rule": f"date >= {cutoff_date} up to actual max date in dataset ({max_val_date})",
+        "max_train_date": str(max_train_date),
+        "min_validation_date": str(min_val_date),
+        "max_validation_date": str(max_val_date),
+        "non_overlapping_dates_verified": True,
+    }
 
-    _add_reg_row(MODEL_B1_CODE, "overall", "ALL", val_sum, m1_all)
-    _add_reg_row(MODEL_B2_CODE, "overall", "ALL", val_sum, m2_all)
 
-    by_aod: dict[str, Any] = {}
-    for aod_key, aod_val in [("aod_available", 0), ("aod_missing", 1)]:
-        sub = pred_df[pred_df["aod_047_missing"] == aod_val]
-        a_sum = summarize_dataset(sub)
-        ya = sub["y_true"].to_numpy(dtype="float64") if len(sub) > 0 else np.array([], dtype="float64")
-        p1a = sub["pred_baseline1"].to_numpy(dtype="float64") if len(sub) > 0 else np.array([], dtype="float64")
-        p2a = sub["pred_baseline2"].to_numpy(dtype="float64") if len(sub) > 0 else np.array([], dtype="float64")
-        m1a = _json_safe_metric_dict(compute_metrics(ya, p1a))
-        m2a = _json_safe_metric_dict(compute_metrics(ya, p2a))
-        by_aod[aod_key] = {
-            **a_sum,
-            "aod_047_missing_flag": aod_val,
-            "baseline1": m1a,
-            "baseline2": m2a,
-            "comparison": _compare_pair(m1a, m2a),
-        }
-        _add_reg_row(MODEL_B1_CODE, "aod_group", aod_key, a_sum, m1a)
-        _add_reg_row(MODEL_B2_CODE, "aod_group", aod_key, a_sum, m2a)
-
-    by_station_familiarity: dict[str, Any] = {}
-    for fam_key, fam_val in [("known_in_train", 1), ("unseen_in_train", 0)]:
-        sub = pred_df[pred_df["is_known_station"] == fam_val]
-        f_sum = summarize_dataset(sub)
-        yf = sub["y_true"].to_numpy(dtype="float64") if len(sub) > 0 else np.array([], dtype="float64")
-        p1f = sub["pred_baseline1"].to_numpy(dtype="float64") if len(sub) > 0 else np.array([], dtype="float64")
-        p2f = sub["pred_baseline2"].to_numpy(dtype="float64") if len(sub) > 0 else np.array([], dtype="float64")
-        m1f = _json_safe_metric_dict(compute_metrics(yf, p1f))
-        m2f = _json_safe_metric_dict(compute_metrics(yf, p2f))
-        by_station_familiarity[fam_key] = {
-            **f_sum,
-            "is_known_station_flag": fam_val,
-            "baseline1": m1f,
-            "baseline2": m2f,
-            "comparison": _compare_pair(m1f, m2f),
-        }
-        _add_reg_row(MODEL_B1_CODE, "station_familiarity", fam_key, f_sum, m1f)
-        _add_reg_row(MODEL_B2_CODE, "station_familiarity", fam_key, f_sum, m2f)
-
-    by_station_raw: list[dict[str, Any]] = []
-    for st_id, grp in pred_df.groupby("station_id", sort=True):
-        s_sum = summarize_dataset(grp)
-        ys = grp["y_true"].to_numpy(dtype="float64")
-        p1s = grp["pred_baseline1"].to_numpy(dtype="float64")
-        p2s = grp["pred_baseline2"].to_numpy(dtype="float64")
-        m1s = _json_safe_metric_dict(compute_metrics(ys, p1s))
-        m2s = _json_safe_metric_dict(compute_metrics(ys, p2s))
-        by_station_raw.append(
-            {
-                "station_id": str(st_id),
-                "station_name": str(grp["station_name"].iloc[0]),
-                "grid_id": str(grp["grid_id"].iloc[0]),
-                "is_known_station": bool(int(grp["is_known_station"].iloc[0]) == 1),
-                "aod_available_rows": int((grp["aod_047_missing"] == 0).sum()),
-                "aod_missing_rows": int((grp["aod_047_missing"] == 1).sum()),
-                **s_sum,
-                "baseline1": m1s,
-                "baseline2": m2s,
-                "comparison": _compare_pair(m1s, m2s),
-            }
-        )
-        _add_reg_row(MODEL_B1_CODE, "station", str(st_id), s_sum, m1s)
-        _add_reg_row(MODEL_B2_CODE, "station", str(st_id), s_sum, m2s)
-
-    by_station = sorted(by_station_raw, key=lambda r: (-r["n_samples"], r["station_id"]))
-
-    prior_exploration_audit = {
+def _prior_exploration_audit() -> dict[str, Any]:
+    """Ghi bối cảnh EDA 2026 để người đọc hiểu đây là đánh giá bổ sung."""
+    return {
         "was_2026_explored_previously": True,
         "is_independent_untouched_holdout": False,
         "evidence_in_repository": [
@@ -1320,6 +702,68 @@ def evaluate_temporal_split(
         ),
     }
 
+
+def _temporal_metrics_by_station(
+    pred_df: pd.DataFrame,
+    run_id: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Tính hai bộ metric theo trạm, sắp xếp theo cỡ mẫu rồi theo mã trạm."""
+    rows: list[dict[str, Any]] = []
+    by_station_raw: list[dict[str, Any]] = []
+    for st_id, grp in pred_df.groupby("station_id", sort=True):
+        s_sum = summarize_dataset(grp)
+        m1s, m2s, comparison = _metric_pair(*_prediction_arrays(grp))
+        by_station_raw.append(
+            {
+                "station_id": str(st_id),
+                "station_name": str(grp["station_name"].iloc[0]),
+                "grid_id": str(grp["grid_id"].iloc[0]),
+                "is_known_station": bool(int(grp["is_known_station"].iloc[0]) == 1),
+                "aod_available_rows": int((grp["aod_047_missing"] == 0).sum()),
+                "aod_missing_rows": int((grp["aod_047_missing"] == 1).sum()),
+                **s_sum,
+                "baseline1": m1s,
+                "baseline2": m2s,
+                "comparison": comparison,
+            }
+        )
+        rows.extend(_registry_metric_rows(run_id, "station", str(st_id), s_sum, m1s, m2s, fold_id=0))
+
+    by_station = sorted(by_station_raw, key=lambda r: (-r["n_samples"], r["station_id"]))
+    return by_station, rows
+
+
+def _compute_temporal_breakdown(
+    work: pd.DataFrame,
+    train_df: pd.DataFrame,
+    val_df: pd.DataFrame,
+    pred_df: pd.DataFrame,
+    cutoff_date: date,
+    eval_run_id: str,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Tổng hợp chỉ số validation và tạo các dòng registry theo đúng thứ tự nhóm."""
+    train_sum = summarize_dataset(train_df)
+    val_sum = summarize_dataset(val_df)
+    full_sum = summarize_dataset(work)
+    m1_all, m2_all, comp_all = _metric_pair(*_prediction_arrays(pred_df))
+    overall_rows = _registry_metric_rows(eval_run_id, "overall", "ALL", val_sum, m1_all, m2_all, fold_id=0)
+    by_aod, aod_rows = _metrics_by_flag(
+        pred_df,
+        eval_run_id,
+        "aod_047_missing",
+        [("aod_available", 0), ("aod_missing", 1)],
+        "aod_group",
+        0,
+    )
+    by_station_familiarity, familiarity_rows = _metrics_by_flag(
+        pred_df,
+        eval_run_id,
+        "is_known_station",
+        [("known_in_train", 1), ("unseen_in_train", 0)],
+        "station_familiarity",
+        0,
+    )
+    by_station, station_rows = _temporal_metrics_by_station(pred_df, eval_run_id)
     metrics_payload = {
         "evaluation_method": "temporal_split",
         "method_role": "supplementary",
@@ -1327,30 +771,13 @@ def evaluate_temporal_split(
         "unit_mae_rmse": "ug/m3",
         "mape_definition": "mean(|y_true - y_pred| / y_true) * 100 on rows with pm25_mean > 0",
         "sign_convention": (
-            "delta = Metric(Baseline 2) - Metric(Baseline 1); "
-            "for MAE/RMSE, delta < 0 means Baseline 2 is better."
+            "delta = Metric(Baseline 2) - Metric(Baseline 1); for MAE/RMSE, delta < 0 means Baseline 2 is better."
         ),
-        "split_boundary": {
-            "cutoff_date": str(cutoff_date),
-            "train_rule": f"date < {cutoff_date}",
-            "validation_rule": f"date >= {cutoff_date} up to actual max date in dataset ({max_val_date})",
-            "max_train_date": str(max_train_date),
-            "min_validation_date": str(min_val_date),
-            "max_validation_date": str(max_val_date),
-            "non_overlapping_dates_verified": True,
-        },
+        "split_boundary": _temporal_boundary(train_df, val_df, cutoff_date),
         "full_dataset_summary": full_sum,
         "train_summary": train_sum,
         "validation_summary": val_sum,
-        "station_overlap_summary": {
-            "validation_total_stations": len(val_stations),
-            "validation_stations_seen_in_train_count": len(known_val_stations),
-            "validation_stations_unseen_in_train_count": len(unseen_val_stations),
-            "validation_stations_seen_in_train": known_val_stations,
-            "validation_stations_unseen_in_train": unseen_val_stations,
-            "validation_rows_from_known_stations": int((is_known_station == 1).sum()),
-            "validation_rows_from_unseen_stations": int((is_known_station == 0).sum()),
-        },
+        "station_overlap_summary": _station_overlap(train_df, val_df, pred_df["is_known_station"].to_numpy()),
         "overall": {
             **val_sum,
             "baseline1": m1_all,
@@ -1360,16 +787,25 @@ def evaluate_temporal_split(
         "by_aod": by_aod,
         "by_station_familiarity": by_station_familiarity,
         "by_station": by_station,
-        "prior_exploration_audit": prior_exploration_audit,
+        "prior_exploration_audit": _prior_exploration_audit(),
     }
+    return metrics_payload, overall_rows + aod_rows + familiarity_rows + station_rows
 
-    config_payload = {
+
+def _temporal_config(
+    cutoff_date: date,
+    max_val_date: str,
+    seed: int,
+    valid_days_only: bool,
+) -> dict[str, Any]:
+    """Ghi tham số và ngày cuối thực tế của phép đánh giá theo thời gian."""
+    return {
         "evaluation_method": "temporal_split",
         "method_role": "supplementary",
         "splitter": {
             "type": "temporal_cutoff",
             "cutoff_date": str(cutoff_date),
-            "actual_validation_end_date": str(max_val_date),
+            "actual_validation_end_date": max_val_date,
         },
         "random_seed": int(seed),
         "valid_days_only": bool(valid_days_only),
@@ -1382,19 +818,20 @@ def evaluate_temporal_split(
         "postprocessing_policy": POSTPROCESSING_POLICY,
     }
 
-    metrics_path = out_dir / "metrics.json"
-    preds_path = out_dir / "predictions.parquet"
-    splits_path = out_dir / "split_assignments.parquet"
-    config_path = out_dir / "config.yaml"
-    meta_path = out_dir / "metadata.json"
 
-    write_json(metrics_payload, metrics_path)
-    write_parquet(pred_df, preds_path)
-    write_parquet(split_assign_df, splits_path)
-    write_yaml(config_payload, config_path)
-
+def _temporal_metadata(
+    metrics_payload: dict[str, Any],
+    paths: dict[str, Path],
+    seed: int,
+) -> dict[str, Any]:
+    """Đóng gói bằng chứng chống rò rỉ thời gian và đường dẫn các kết quả."""
+    eval_run_id = metrics_payload["run_id"]
+    train_sum, val_sum = metrics_payload["train_summary"], metrics_payload["validation_summary"]
+    max_train_date = metrics_payload["split_boundary"]["max_train_date"]
+    min_val_date = metrics_payload["split_boundary"]["min_validation_date"]
+    prior_exploration_audit = metrics_payload["prior_exploration_audit"]
     git_commit = get_git_commit()
-    metadata_payload = {
+    return {
         "run_id": eval_run_id,
         "evaluation_method": "temporal_split",
         "method_role": "supplementary",
@@ -1429,17 +866,23 @@ def evaluate_temporal_split(
             "Nhóm có AOD năm 2026 rất nhỏ (74 dòng trên 30 ngày riêng biệt).",
             RETROSPECTIVE_AVAILABILITY_NOTE,
         ],
-        "artifacts": {
-            "metrics_json": to_rel_posix(metrics_path),
-            "predictions_parquet": to_rel_posix(preds_path),
-            "split_assignments_parquet": to_rel_posix(splits_path),
-            "config_yaml": to_rel_posix(config_path),
-            "metadata_json": to_rel_posix(meta_path),
-        },
+        "artifacts": {kind: to_rel_posix(path) for kind, path in paths.items()},
     }
-    write_json(metadata_payload, meta_path)
 
-    run_record = {
+
+def _temporal_run_record(
+    metadata_payload: dict[str, Any],
+    metrics_payload: dict[str, Any],
+    out_dir: Path,
+    seed: int,
+) -> dict[str, Any]:
+    """Tạo bản ghi lần chạy từ chỉ số validation đã công bố."""
+    eval_run_id = metrics_payload["run_id"]
+    val_sum = metrics_payload["validation_summary"]
+    m1_all, m2_all = metrics_payload["overall"]["baseline1"], metrics_payload["overall"]["baseline2"]
+    comp_all = metrics_payload["overall"]["comparison"]
+    git_commit = metadata_payload["git_commit"]
+    return {
         "run_id": eval_run_id,
         "evaluation_method": "temporal_split",
         "method_role": "supplementary",
@@ -1456,55 +899,6 @@ def evaluate_temporal_split(
         "git_commit": git_commit,
         "output_dir": to_rel_posix(out_dir),
         "created_at": metadata_payload["executed_at_utc"],
-    }
-    artifact_entries = [
-        build_artifact_entry(
-            artifact_id=f"{eval_run_id}:metrics_json",
-            owner_type="evaluation_run",
-            evaluation_run_id=eval_run_id,
-            artifact_kind="metrics_json",
-            artifact_path=metrics_path,
-        ),
-        build_artifact_entry(
-            artifact_id=f"{eval_run_id}:predictions_parquet",
-            owner_type="evaluation_run",
-            evaluation_run_id=eval_run_id,
-            artifact_kind="predictions_parquet",
-            artifact_path=preds_path,
-            row_count=len(pred_df),
-        ),
-        build_artifact_entry(
-            artifact_id=f"{eval_run_id}:split_assignments_parquet",
-            owner_type="evaluation_run",
-            evaluation_run_id=eval_run_id,
-            artifact_kind="split_assignments_parquet",
-            artifact_path=splits_path,
-            row_count=len(split_assign_df),
-        ),
-        build_artifact_entry(
-            artifact_id=f"{eval_run_id}:config_yaml",
-            owner_type="evaluation_run",
-            evaluation_run_id=eval_run_id,
-            artifact_kind="config_yaml",
-            artifact_path=config_path,
-        ),
-        build_artifact_entry(
-            artifact_id=f"{eval_run_id}:metadata_json",
-            owner_type="evaluation_run",
-            evaluation_run_id=eval_run_id,
-            artifact_kind="metadata_json",
-            artifact_path=meta_path,
-        ),
-    ]
-
-    return {
-        "metrics": metrics_payload,
-        "predictions": pred_df,
-        "split_assignments": split_assign_df,
-        "metadata": metadata_payload,
-        "registry_run": run_record,
-        "registry_fold_metrics": reg_fold_rows,
-        "registry_artifacts": artifact_entries,
     }
 
 
@@ -1617,27 +1011,19 @@ def train_final_models(
     models_root = out_root / "models"
     reg_root = out_root / "registry"
 
-    # Nếu chưa truyền related_evaluation_runs, tự động đọc từ outputs/evaluation/*/metadata.json nếu có
     if related_evaluation_runs is None:
-        related_evaluation_runs = {}
-        eval_root = out_root / "evaluation"
-        import json
-
-        for method_name in ("spatial_groupkfold", "random_kfold", "temporal_split"):
-            m_file = eval_root / method_name / "metadata.json"
-            if m_file.exists():
-                try:
-                    m_data = json.loads(m_file.read_text(encoding="utf-8"))
-                    if "run_id" in m_data:
-                        related_evaluation_runs[method_name] = str(m_data["run_id"])
-                except Exception:
-                    pass
+        related_evaluation_runs = _related_evaluation_runs(out_root)
 
     data_sum = summarize_dataset(work)
     y_full = work["pm25_mean"].to_numpy(dtype="float64")
     sample_df = work.iloc[: min(verification_sample_size, len(work))].copy()
-    git_commit = get_git_commit()
-    trained_at = datetime.now(timezone.utc).isoformat()
+    training_info = {
+        "git_commit": get_git_commit(),
+        "trained_at_utc": datetime.now(timezone.utc).isoformat(),
+        "source_path": src_path,
+        "training_data_summary": data_sum,
+        "related_evaluation_runs": related_evaluation_runs,
+    }
 
     specs = [
         ("baseline1", MODEL_B1_CODE, MODEL_B1_NAME, BASELINE1_FEATURES),
@@ -1651,163 +1037,34 @@ def train_final_models(
     for folder_name, model_code, model_name, feat_list in specs:
         m_dir = models_root / folder_name
         m_dir.mkdir(parents=True, exist_ok=True)
-
-        X_full = validate_feature_contract(work, feat_list)
-        model = make_xgb_model(seed)
-        model.fit(X_full, y_full)
-
-        pred_before = predict_with_contract(model, sample_df, feat_list)
-
-        model_path = m_dir / "model.json"
-        meta_path = m_dir / "metadata.json"
-        config_path = m_dir / "config.yaml"
-        sample_path = m_dir / "sample_verification_predictions.parquet"
-
-        model.save_model(model_path)
-
-        # Kiểm tra tải lại model và xác nhận tính nhất quán của dự đoán trên fixture/sample nhỏ
-        reloaded_model = load_saved_xgb_model(model_path)
-        pred_after = predict_with_contract(reloaded_model, sample_df, feat_list)
-        max_abs_diff = float(np.max(np.abs(pred_before - pred_after))) if len(pred_before) > 0 else 0.0
-        if not np.allclose(pred_before, pred_after, rtol=1e-6, atol=1e-6):
-            raise AssertionError(
-                f"Dự đoán sau khi tải lại model {model_code} sai lệch so với trước khi lưu (max_diff={max_abs_diff})!"
-            )
-
-        sample_pred_df = pd.DataFrame(
-            {
-                "station_id": sample_df["station_id"].to_numpy(),
-                "date_id": sample_df["date_id"].to_numpy(),
-                "grid_id": sample_df["grid_id"].to_numpy(),
-                "y_true": sample_df["pm25_mean"].to_numpy(dtype="float64"),
-                "pred_before_save": pred_before,
-                "pred_after_reload": pred_after,
-                "abs_diff": np.abs(pred_before - pred_after),
-            }
+        reloaded_model, sample_pred_df, max_abs_diff = _fit_save_reload_model(
+            work,
+            y_full,
+            sample_df,
+            feat_list,
+            model_code,
+            seed,
+            m_dir,
         )
-        write_parquet(sample_pred_df, sample_path)
-
-        model_id = f"{model_code}:{model_version}"
-        config_payload = {
-            "model_id": model_id,
-            "model_code": model_code,
-            "model_name": model_name,
-            "model_version": model_version,
-            "model_format": "xgboost_json",
-            "random_seed": int(seed),
-            "valid_days_only": bool(valid_days_only),
-            "label_col": "pm25_mean",
-            "features": feat_list,
-            "n_features": len(feat_list),
-            "xgboost_params": {**XGBOOST_HYPERPARAMS, "random_state": int(seed)},
-            "missing_value_policy": MISSING_VALUE_POLICY,
-            "postprocessing_policy": POSTPROCESSING_POLICY,
-        }
-        write_yaml(config_payload, config_path)
-
-        meta_payload = {
-            "model_id": model_id,
-            "model_code": model_code,
-            "model_name": model_name,
-            "model_version": model_version,
-            "model_format": "xgboost_json",
-            "trained_at_utc": trained_at,
-            "git_commit": git_commit,
-            "random_seed": int(seed),
-            "training_data_source": to_rel_posix(src_path) if src_path.exists() else str(src_path),
-            "training_data_summary": data_sum,
-            "feature_list": feat_list,
-            "n_features": len(feat_list),
-            "xgboost_params": {**XGBOOST_HYPERPARAMS, "random_state": int(seed)},
-            "missing_value_policy": MISSING_VALUE_POLICY,
-            "postprocessing_policy": POSTPROCESSING_POLICY,
-            "related_evaluation_runs": related_evaluation_runs,
-            "reload_verification": {
-                "verified": True,
-                "sample_rows": int(len(sample_pred_df)),
-                "max_abs_diff_ug_m3": round(max_abs_diff, 8),
-            },
-            "artifacts": {
-                "model_json": to_rel_posix(model_path),
-                "metadata_json": to_rel_posix(meta_path),
-                "config_yaml": to_rel_posix(config_path),
-                "sample_verification_parquet": to_rel_posix(sample_path),
-            },
-            "usage_note": (
-                "Model này được huấn luyện trên 100% dữ liệu trạm-ngày hợp lệ để phục vụ ước tính hồi cứu trên lưới. "
-                "Tuyệt đối không dùng sai số khớp trên tập huấn luyện (in-sample train fit) làm chỉ số validation."
-            ),
-        }
-        write_json(meta_payload, meta_path)
-
+        config = _final_model_config(
+            model_code,
+            model_name,
+            model_version,
+            feat_list,
+            seed,
+            valid_days_only,
+            m_dir / "config.yaml",
+        )
+        meta_payload = _final_model_metadata(config, training_info, m_dir, len(sample_pred_df), max_abs_diff)
         trained_info[folder_name] = {
             "model": reloaded_model,
             "metadata": meta_payload,
-            "model_path": model_path,
-            "metadata_path": meta_path,
+            "model_path": m_dir / "model.json",
+            "metadata_path": m_dir / "metadata.json",
             "sample_predictions": sample_pred_df,
         }
-
-        model_reg_rows.append(
-            {
-                "model_id": model_id,
-                "model_code": model_code,
-                "model_name": model_name,
-                "model_version": model_version,
-                "model_format": "xgboost_json",
-                "random_seed": int(seed),
-                "n_samples": data_sum["n_samples"],
-                "n_stations": data_sum["n_stations"],
-                "n_grids": data_sum["n_grids"],
-                "n_days": data_sum["n_days"],
-                "train_date_min": data_sum["date_min"],
-                "train_date_max": data_sum["date_max"],
-                "feature_list": feat_list,
-                "n_features": len(feat_list),
-                "xgboost_params": {**XGBOOST_HYPERPARAMS, "random_state": int(seed)},
-                "missing_value_policy": MISSING_VALUE_POLICY,
-                "postprocessing_policy": POSTPROCESSING_POLICY,
-                "model_artifact_path": to_rel_posix(model_path),
-                "metadata_artifact_path": to_rel_posix(meta_path),
-                "related_evaluation_runs": related_evaluation_runs,
-                "reload_verified": True,
-                "git_commit": git_commit,
-                "trained_at": trained_at,
-            }
-        )
-        artifact_reg_rows.extend(
-            [
-                build_artifact_entry(
-                    artifact_id=f"{model_id}:model_json",
-                    owner_type="model",
-                    model_id=model_id,
-                    artifact_kind="model_json",
-                    artifact_path=model_path,
-                ),
-                build_artifact_entry(
-                    artifact_id=f"{model_id}:metadata_json",
-                    owner_type="model",
-                    model_id=model_id,
-                    artifact_kind="metadata_json",
-                    artifact_path=meta_path,
-                ),
-                build_artifact_entry(
-                    artifact_id=f"{model_id}:config_yaml",
-                    owner_type="model",
-                    model_id=model_id,
-                    artifact_kind="config_yaml",
-                    artifact_path=config_path,
-                ),
-                build_artifact_entry(
-                    artifact_id=f"{model_id}:sample_verification_parquet",
-                    owner_type="model",
-                    model_id=model_id,
-                    artifact_kind="sample_verification_parquet",
-                    artifact_path=sample_path,
-                    row_count=len(sample_pred_df),
-                ),
-            ]
-        )
+        model_reg_rows.append(_final_model_registry_record(meta_payload))
+        artifact_reg_rows.extend(_final_model_artifacts(meta_payload["model_id"], m_dir, len(sample_pred_df)))
 
     reg_status = persist_registry_records(
         registry_dir=reg_root,
@@ -1816,6 +1073,199 @@ def train_final_models(
     )
     trained_info["registry_status"] = reg_status
     return trained_info
+
+
+def _related_evaluation_runs(out_root: Path) -> dict[str, str]:
+    """Đọc run_id của các đánh giá đã lưu để liên kết model cuối với bằng chứng."""
+    related_evaluation_runs = {}
+    eval_root = out_root / "evaluation"
+    for method_name in ("spatial_groupkfold", "random_kfold", "temporal_split"):
+        m_file = eval_root / method_name / "metadata.json"
+        if m_file.exists():
+            try:
+                m_data = json.loads(m_file.read_text(encoding="utf-8"))
+                if "run_id" in m_data:
+                    related_evaluation_runs[method_name] = str(m_data["run_id"])
+            except Exception:
+                pass
+    return related_evaluation_runs
+
+
+def _fit_save_reload_model(
+    work: pd.DataFrame,
+    y_full: np.ndarray,
+    sample_df: pd.DataFrame,
+    feat_list: list[str],
+    model_code: str,
+    seed: int,
+    m_dir: Path,
+) -> tuple[XGBRegressor, pd.DataFrame, float]:
+    """Huấn luyện, lưu JSON rồi đối chiếu dự đoán mẫu trước và sau khi tải model."""
+    X_full = validate_feature_contract(work, feat_list)
+    model = make_xgb_model(seed)
+    model.fit(X_full, y_full)
+
+    pred_before = predict_with_contract(model, sample_df, feat_list)
+
+    model_path = m_dir / "model.json"
+    sample_path = m_dir / "sample_verification_predictions.parquet"
+
+    model.save_model(model_path)
+
+    # Kiểm tra tải lại model và xác nhận tính nhất quán của dự đoán trên fixture/sample nhỏ
+    reloaded_model = load_saved_xgb_model(model_path)
+    pred_after = predict_with_contract(reloaded_model, sample_df, feat_list)
+    max_abs_diff = float(np.max(np.abs(pred_before - pred_after))) if len(pred_before) > 0 else 0.0
+    if not np.allclose(pred_before, pred_after, rtol=1e-6, atol=1e-6):
+        raise AssertionError(
+            f"Dự đoán sau khi tải lại model {model_code} sai lệch so với trước khi lưu (max_diff={max_abs_diff})!"
+        )
+
+    sample_pred_df = pd.DataFrame(
+        {
+            "station_id": sample_df["station_id"].to_numpy(),
+            "date_id": sample_df["date_id"].to_numpy(),
+            "grid_id": sample_df["grid_id"].to_numpy(),
+            "y_true": sample_df["pm25_mean"].to_numpy(dtype="float64"),
+            "pred_before_save": pred_before,
+            "pred_after_reload": pred_after,
+            "abs_diff": np.abs(pred_before - pred_after),
+        }
+    )
+    write_parquet(sample_pred_df, sample_path)
+    return reloaded_model, sample_pred_df, max_abs_diff
+
+
+def _final_model_config(
+    model_code: str,
+    model_name: str,
+    model_version: str,
+    feat_list: list[str],
+    seed: int,
+    valid_days_only: bool,
+    config_path: Path,
+) -> dict[str, Any]:
+    """Ghi cấu hình đặc trưng và tham số của một model cuối."""
+    model_id = f"{model_code}:{model_version}"
+    config_payload = {
+        "model_id": model_id,
+        "model_code": model_code,
+        "model_name": model_name,
+        "model_version": model_version,
+        "model_format": "xgboost_json",
+        "random_seed": int(seed),
+        "valid_days_only": bool(valid_days_only),
+        "label_col": "pm25_mean",
+        "features": feat_list,
+        "n_features": len(feat_list),
+        "xgboost_params": {**XGBOOST_HYPERPARAMS, "random_state": int(seed)},
+        "missing_value_policy": MISSING_VALUE_POLICY,
+        "postprocessing_policy": POSTPROCESSING_POLICY,
+    }
+    write_yaml(config_payload, config_path)
+    return config_payload
+
+
+def _final_model_metadata(
+    config_payload: dict[str, Any],
+    training_info: dict[str, Any],
+    m_dir: Path,
+    sample_rows: int,
+    max_abs_diff: float,
+) -> dict[str, Any]:
+    """Ghi nguồn huấn luyện, kiểm tra tải lại và đường dẫn artifact."""
+    model_path, meta_path = m_dir / "model.json", m_dir / "metadata.json"
+    config_path, sample_path = m_dir / "config.yaml", m_dir / "sample_verification_predictions.parquet"
+    meta_payload = {
+        "model_id": config_payload["model_id"],
+        "model_code": config_payload["model_code"],
+        "model_name": config_payload["model_name"],
+        "model_version": config_payload["model_version"],
+        "model_format": "xgboost_json",
+        "trained_at_utc": training_info["trained_at_utc"],
+        "git_commit": training_info["git_commit"],
+        "random_seed": config_payload["random_seed"],
+        "training_data_source": (
+            to_rel_posix(training_info["source_path"])
+            if training_info["source_path"].exists()
+            else str(training_info["source_path"])
+        ),
+        "training_data_summary": training_info["training_data_summary"],
+        "feature_list": config_payload["features"],
+        "n_features": config_payload["n_features"],
+        "xgboost_params": config_payload["xgboost_params"].copy(),
+        "missing_value_policy": MISSING_VALUE_POLICY,
+        "postprocessing_policy": POSTPROCESSING_POLICY,
+        "related_evaluation_runs": training_info["related_evaluation_runs"],
+        "reload_verification": {
+            "verified": True,
+            "sample_rows": int(sample_rows),
+            "max_abs_diff_ug_m3": round(max_abs_diff, 8),
+        },
+        "artifacts": {
+            "model_json": to_rel_posix(model_path),
+            "metadata_json": to_rel_posix(meta_path),
+            "config_yaml": to_rel_posix(config_path),
+            "sample_verification_parquet": to_rel_posix(sample_path),
+        },
+        "usage_note": (
+            "Model này được huấn luyện trên 100% dữ liệu trạm-ngày hợp lệ để phục vụ ước tính hồi cứu trên lưới. "
+            "Tuyệt đối không dùng sai số khớp trên tập huấn luyện (in-sample train fit) làm chỉ số validation."
+        ),
+    }
+    write_json(meta_payload, meta_path)
+    return meta_payload
+
+
+def _final_model_registry_record(meta_payload: dict[str, Any]) -> dict[str, Any]:
+    """Dùng metadata model đã ghi để tạo một bản ghi registry cùng số liệu."""
+    data_sum = meta_payload["training_data_summary"]
+    return {
+        "model_id": meta_payload["model_id"],
+        "model_code": meta_payload["model_code"],
+        "model_name": meta_payload["model_name"],
+        "model_version": meta_payload["model_version"],
+        "model_format": "xgboost_json",
+        "random_seed": meta_payload["random_seed"],
+        "n_samples": data_sum["n_samples"],
+        "n_stations": data_sum["n_stations"],
+        "n_grids": data_sum["n_grids"],
+        "n_days": data_sum["n_days"],
+        "train_date_min": data_sum["date_min"],
+        "train_date_max": data_sum["date_max"],
+        "feature_list": meta_payload["feature_list"],
+        "n_features": meta_payload["n_features"],
+        "xgboost_params": meta_payload["xgboost_params"].copy(),
+        "missing_value_policy": MISSING_VALUE_POLICY,
+        "postprocessing_policy": POSTPROCESSING_POLICY,
+        "model_artifact_path": meta_payload["artifacts"]["model_json"],
+        "metadata_artifact_path": meta_payload["artifacts"]["metadata_json"],
+        "related_evaluation_runs": meta_payload["related_evaluation_runs"],
+        "reload_verified": True,
+        "git_commit": meta_payload["git_commit"],
+        "trained_at": meta_payload["trained_at_utc"],
+    }
+
+
+def _final_model_artifacts(model_id: str, m_dir: Path, sample_rows: int) -> list[dict[str, Any]]:
+    """Liệt kê tệp của model với checksum sau khi đã ghi xong."""
+    specs = (
+        ("model_json", "model.json", None),
+        ("metadata_json", "metadata.json", None),
+        ("config_yaml", "config.yaml", None),
+        ("sample_verification_parquet", "sample_verification_predictions.parquet", sample_rows),
+    )
+    return [
+        build_artifact_entry(
+            artifact_id=f"{model_id}:{kind}",
+            owner_type="model",
+            model_id=model_id,
+            artifact_kind=kind,
+            artifact_path=m_dir / filename,
+            row_count=row_count,
+        )
+        for kind, filename, row_count in specs
+    ]
 
 
 def estimate_full_grid(
