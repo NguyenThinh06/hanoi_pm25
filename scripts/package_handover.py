@@ -24,7 +24,6 @@ Tuyệt đối KHÔNG đóng gói:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import io
 import json
 import subprocess
@@ -40,22 +39,16 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
 ROOT = Path(__file__).resolve().parents[1]
+# Hỗ trợ cả python scripts/package_handover.py khi repo chưa được cài làm package.
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.common.checksums import compute_file_sha256 as compute_file_sha256  # noqa: E402
+from src.common.checksums import compute_stream_sha256 as compute_stream_sha256  # noqa: E402
+
 HANDOVER_BUNDLES_DIR = ROOT / "handover_bundles"
 STAGING_DIR = ROOT / "outputs" / "handover_staging"
 DEFAULT_BUNDLE_NAME = "pm25-handover-2026-11-04.tar.gz"
-
-
-def compute_stream_sha256(stream: io.BufferedReader | io.BytesIO) -> str:
-    """Tính SHA-256 của luồng dữ liệu theo block 1MB."""
-    hasher = hashlib.sha256()
-    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-        hasher.update(chunk)
-    return hasher.hexdigest()
-
-
-def compute_file_sha256(path: Path) -> str:
-    with path.open("rb") as f:
-        return compute_stream_sha256(f)
 
 
 def verify_bundle(bundle_path: Path) -> dict[str, Any]:
@@ -169,7 +162,39 @@ def build_handover_bundle(
     print("================================================================================")
     print("BẮT ĐẦU ĐÓNG GÓI DỮ LIỆU BÀN GIAO MỚI")
     print("================================================================================")
+    _prepare_handover_staging()
+    file_entries = collect_handover_files()
+    print(f"Tổng số file cần đóng gói: {len(file_entries)}")
 
+    records, total_size = _handover_file_records(file_entries)
+    manifest_bytes = _handover_manifest_bytes(bundle_name, records, total_size)
+    staged_bundle = _write_staged_bundle(bundle_name, file_entries, manifest_bytes)
+
+    # Xác minh tính toàn vẹn và checksum của bundle vừa tạo trong staging
+    print("\nĐang xác minh bundle vừa tạo trong staging...")
+    verify_bundle(staged_bundle)
+    staged_sha256 = compute_file_sha256(staged_bundle)
+    staged_size = staged_bundle.stat().st_size
+    print(f"Checksum bundle mới: {staged_sha256} ({staged_size / 1e6:.2f} MB)")
+    final_bundle_path, sha_file, manifest_out = _publish_verified_bundle(
+        staged_bundle, bundle_name, staged_sha256, manifest_bytes, clean_old_bundles,
+    )
+
+    print("\n================================================================================")
+    print("HOÀN THÀNH ĐÓNG GÓI DỮ LIỆU BÀN GIAO THÀNH CÔNG!")
+    print(f"  + Đường dẫn: {final_bundle_path.resolve()}")
+    size_mb = final_bundle_path.stat().st_size / 1e6
+    size_bytes = final_bundle_path.stat().st_size
+    print(f"  + Dung lượng: {size_mb:.2f} MB ({size_bytes:,} bytes)")
+    print(f"  + SHA-256: {staged_sha256}")
+    print(f"  + File checksum: {sha_file.resolve()}")
+    print(f"  + File manifest: {manifest_out.resolve()}")
+    print("================================================================================\n")
+    return final_bundle_path
+
+
+def _prepare_handover_staging() -> None:
+    """Chuẩn bị artifact phụ trợ khi geometry dùng để đóng gói chưa có."""
     # Đảm bảo các artifact phụ trợ đã được sinh đầy đủ
     if not (STAGING_DIR / "geometry" / "dim_grid_1km_epsg4326.parquet").exists():
         print("Đang chạy chuẩn bị artifact phụ trợ...")
@@ -178,9 +203,9 @@ def build_handover_bundle(
         if script_prep.exists():
             subprocess.run([sys.executable, str(script_prep)], check=True)
 
-    file_entries = collect_handover_files()
-    print(f"Tổng số file cần đóng gói: {len(file_entries)}")
 
+def _handover_file_records(file_entries: list[tuple[Path, str]]) -> tuple[list[dict[str, Any]], int]:
+    """Đọc kích thước và checksum của từng file sẽ có trong tar."""
     # Tính checksum của từng file
     records: list[dict[str, Any]] = []
     total_uncompressed_bytes = 0
@@ -195,7 +220,13 @@ def build_handover_bundle(
                 "sha256": sha,
             }
         )
+    return records, total_uncompressed_bytes
 
+
+def _handover_manifest_bytes(
+    bundle_name: str, records: list[dict[str, Any]], total_uncompressed_bytes: int,
+) -> bytes:
+    """Ghi phạm vi, provenance và danh mục file theo schema bàn giao."""
     # Lấy thông tin git commit hiện tại
     try:
         git_commit = subprocess.check_output(
@@ -239,9 +270,11 @@ def build_handover_bundle(
         "total_uncompressed_bytes": total_uncompressed_bytes,
         "files": records,
     }
+    return json.dumps(manifest_data, ensure_ascii=False, indent=2).encode("utf-8")
 
-    manifest_bytes = json.dumps(manifest_data, ensure_ascii=False, indent=2).encode("utf-8")
 
+def _write_staged_bundle(bundle_name: str, file_entries: list[tuple[Path, str]], manifest_bytes: bytes) -> Path:
+    """Đóng tar.gz vào staging, thêm manifest ở root và đổi tên tệp hoàn chỉnh."""
     # Tạo file tar.gz trong thư mục staging riêng biệt
     staging_bundle_dir = STAGING_DIR / "_bundle_staging"
     staging_bundle_dir.mkdir(parents=True, exist_ok=True)
@@ -261,14 +294,13 @@ def build_handover_bundle(
     # Đổi tên file tạm thành bundle hoàn chỉnh trong staging
     staged_bundle = staging_bundle_dir / bundle_name
     temp_bundle_path.replace(staged_bundle)
+    return staged_bundle
 
-    # Xác minh tính toàn vẹn và checksum của bundle vừa tạo trong staging
-    print("\nĐang xác minh bundle vừa tạo trong staging...")
-    verify_bundle(staged_bundle)
-    staged_sha256 = compute_file_sha256(staged_bundle)
-    staged_size = staged_bundle.stat().st_size
-    print(f"Checksum bundle mới: {staged_sha256} ({staged_size / 1e6:.2f} MB)")
 
+def _publish_verified_bundle(
+    staged_bundle: Path, bundle_name: str, staged_sha256: str, manifest_bytes: bytes, clean_old_bundles: bool,
+) -> tuple[Path, Path, Path]:
+    """Công bố gói đã xác minh và hai file đi kèm; chỉ dọn gói cũ nếu được yêu cầu."""
     # Sau khi xác minh thành công 100%, mới tiến hành thay thế tại handover_bundles/
     HANDOVER_BUNDLES_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -288,18 +320,7 @@ def build_handover_bundle(
 
     manifest_out = final_bundle_path.with_name(f"{bundle_name}.manifest.json")
     manifest_out.write_bytes(manifest_bytes)
-
-    print("\n================================================================================")
-    print("HOÀN THÀNH ĐÓNG GÓI DỮ LIỆU BÀN GIAO THÀNH CÔNG!")
-    print(f"  + Đường dẫn: {final_bundle_path.resolve()}")
-    size_mb = final_bundle_path.stat().st_size / 1e6
-    size_bytes = final_bundle_path.stat().st_size
-    print(f"  + Dung lượng: {size_mb:.2f} MB ({size_bytes:,} bytes)")
-    print(f"  + SHA-256: {staged_sha256}")
-    print(f"  + File checksum: {sha_file.resolve()}")
-    print(f"  + File manifest: {manifest_out.resolve()}")
-    print("================================================================================\n")
-    return final_bundle_path
+    return final_bundle_path, sha_file, manifest_out
 
 
 def main() -> None:

@@ -18,6 +18,7 @@ Các lệnh chính:
   python run.py lint             -> kiểm tra code bằng ruff
   python run.py test             -> chạy unit tests bằng pytest
 """
+
 from __future__ import annotations
 
 import argparse
@@ -37,7 +38,8 @@ def _exec(cmd: list[str]) -> None:
         sys.exit(ret)
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
+    """Khai báo toàn bộ lệnh và tham số cho điểm vào duy nhất của dự án."""
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -46,6 +48,26 @@ def main() -> None:
 
     sub.add_parser("dims", help="Tạo dim_grid_1km, dim_date, dim_station")
 
+    _add_fetch_parsers(sub)
+
+    sub.add_parser("staging", help="Xây dựng các bảng staging (QC giờ, đổi đơn vị)")
+    sub.add_parser("facts", help="Xây dựng các bảng core facts cấp ngày")
+    sub.add_parser("marts", help="Xây dựng bảng feature marts cho mô hình")
+    sub.add_parser("build", help="Chạy tuần tự: dims -> staging -> facts -> marts")
+
+    _add_evaluation_parsers(sub)
+    _add_training_parsers(sub)
+    _add_prediction_parser(sub)
+
+    p_lint = sub.add_parser("lint", help="Kiểm tra chất lượng code với ruff")
+    p_lint.add_argument("--fix", action="store_true", help="Tự động sửa lỗi lint")
+
+    sub.add_parser("test", help="Chạy unit tests với pytest")
+    return parser
+
+
+def _add_fetch_parsers(sub: argparse._SubParsersAction) -> None:
+    """Khai báo các lệnh thu thập dữ liệu theo năm hoặc tháng."""
     p_oaq = sub.add_parser("fetch-openaq", help="Tải metadata và số đo giờ OpenAQ v3")
     p_oaq.add_argument("--metadata-only", action="store_true", help="Chỉ tải locations.json")
     p_oaq.add_argument("--overwrite", action="store_true", help="Tải lại cả sensor-năm đã có")
@@ -62,11 +84,9 @@ def main() -> None:
     p_sat.add_argument("--workers", type=int, default=4, help="Số luồng song song")
     p_sat.add_argument("--month", type=str, default=None, help="Chỉ tải 1 tháng YYYY-MM")
 
-    sub.add_parser("staging", help="Xây dựng các bảng staging (QC giờ, đổi đơn vị)")
-    sub.add_parser("facts", help="Xây dựng các bảng core facts cấp ngày")
-    sub.add_parser("marts", help="Xây dựng bảng feature marts cho mô hình")
-    sub.add_parser("build", help="Chạy tuần tự: dims -> staging -> facts -> marts")
 
+def _add_evaluation_parsers(sub: argparse._SubParsersAction) -> None:
+    """Khai báo tham số đánh giá, vùng đệm và đường dẫn báo cáo."""
     p_eval = sub.add_parser(
         "evaluate",
         help="Đánh giá Baseline 1 & 2 theo 3 phương pháp (Spatial GroupKFold, Random KFold, Temporal Split)",
@@ -94,6 +114,9 @@ def main() -> None:
     p_report.add_argument("--output-dir", type=Path, help="Thư mục lưu các lần chạy")
     p_report.add_argument("--buffer-km", type=float, default=5.0, help="Bán kính vùng đệm của lượt thứ hai")
 
+
+def _add_training_parsers(sub: argparse._SubParsersAction) -> None:
+    """Giữ tùy chọn huấn luyện cuối và huấn luyện kèm đánh giá."""
     p_tf = sub.add_parser(
         "train-final",
         help="Huấn luyện và lưu Baseline 1 & 2 trên toàn bộ dữ liệu hợp lệ vào outputs/models/",
@@ -131,6 +154,9 @@ def main() -> None:
         help="Chạy thêm ước tính trên toàn bộ 7,57 triệu ô-ngày",
     )
 
+
+def _add_prediction_parser(sub: argparse._SubParsersAction) -> None:
+    """Khai báo phạm vi suy luận và chính sách sử dụng lại partition."""
     p_pred = sub.add_parser(
         "predict",
         help="Sinh dự đoán hồi cứu PM2.5 trên toàn lưới từ hai model đã lưu",
@@ -147,171 +173,230 @@ def main() -> None:
     p_pred.add_argument("--no-resume", action="store_true", help="Ghi đè partition đã có")
     p_pred.add_argument("--run-id", type=str, default=None, help="Mã lần chạy run_id")
 
-    p_lint = sub.add_parser("lint", help="Kiểm tra chất lượng code với ruff")
-    p_lint.add_argument("--fix", action="store_true", help="Tự động sửa lỗi lint")
 
-    sub.add_parser("test", help="Chạy unit tests với pytest")
+def _fetch_monthly(module: str, args: argparse.Namespace) -> None:
+    """Chuyển cùng nhóm cờ tải theo tháng cho khí tượng và vệ tinh."""
+    cmd = [sys.executable, "-m", module, "--workers", str(args.workers)]
+    if args.overwrite:
+        cmd.append("--overwrite")
+    if args.month:
+        cmd += ["--month", args.month]
+    _exec(cmd)
 
-    args = parser.parse_args()
-    py = sys.executable
 
-    if args.cmd == "dims":
-        from src.pipeline.build_dims import build_all_dims
+def cmd_dims(_args: argparse.Namespace) -> None:
+    """Tạo ba bảng danh mục trước khi dựng dữ liệu ngày."""
+    from src.pipeline.build_dims import build_all_dims
 
-        build_all_dims()
+    build_all_dims()
 
-    elif args.cmd == "fetch-openaq":
-        cmd = [py, "-m", "src.ingest.fetch_openaq"]
-        if args.metadata_only:
-            cmd.append("--metadata-only")
-        if args.overwrite:
-            cmd.append("--overwrite")
-        if args.limit_sensors:
-            cmd += ["--limit-sensors", str(args.limit_sensors)]
-        if args.year is not None:
-            cmd += ["--year", str(args.year)]
-        _exec(cmd)
 
-    elif args.cmd == "fetch-meteo":
-        cmd = [py, "-m", "src.ingest.fetch_meteo", "--workers", str(args.workers)]
-        if args.overwrite:
-            cmd.append("--overwrite")
-        if args.month:
-            cmd += ["--month", args.month]
-        _exec(cmd)
+def cmd_fetch_openaq(args: argparse.Namespace) -> None:
+    """Chuyển tùy chọn CLI sang lệnh tải OpenAQ."""
+    cmd = [sys.executable, "-m", "src.ingest.fetch_openaq"]
+    if args.metadata_only:
+        cmd.append("--metadata-only")
+    if args.overwrite:
+        cmd.append("--overwrite")
+    if args.limit_sensors:
+        cmd += ["--limit-sensors", str(args.limit_sensors)]
+    if args.year is not None:
+        cmd += ["--year", str(args.year)]
+    _exec(cmd)
 
-    elif args.cmd == "fetch-satellite":
-        cmd = [py, "-m", "src.ingest.fetch_satellite", "--workers", str(args.workers)]
-        if args.overwrite:
-            cmd.append("--overwrite")
-        if args.month:
-            cmd += ["--month", args.month]
-        _exec(cmd)
 
-    elif args.cmd == "staging":
-        from src.pipeline.build_staging import build_staging
+def cmd_fetch_meteo(args: argparse.Namespace) -> None:
+    """Tải dữ liệu khí tượng theo tháng qua module ingest."""
+    _fetch_monthly("src.ingest.fetch_meteo", args)
 
-        build_staging()
 
-    elif args.cmd == "facts":
-        from src.pipeline.build_facts import build_facts
+def cmd_fetch_satellite(args: argparse.Namespace) -> None:
+    """Tải dữ liệu vệ tinh theo tháng qua module ingest."""
+    _fetch_monthly("src.ingest.fetch_satellite", args)
 
-        build_facts()
 
-    elif args.cmd == "marts":
-        from src.pipeline.build_marts import build_marts
+def cmd_staging(_args: argparse.Namespace) -> None:
+    """Chạy QC và chuẩn hóa các nguồn đã tải."""
+    from src.pipeline.build_staging import build_staging
 
-        build_marts()
+    build_staging()
 
-    elif args.cmd == "build":
-        from src.pipeline.build_dims import build_all_dims
-        from src.pipeline.build_facts import build_facts
-        from src.pipeline.build_marts import build_marts
-        from src.pipeline.build_staging import build_staging
 
-        build_all_dims()
-        build_staging()
-        build_facts()
-        build_marts()
+def cmd_facts(_args: argparse.Namespace) -> None:
+    """Tổng hợp dữ liệu đã qua QC thành bảng sự kiện cấp ngày."""
+    from src.pipeline.build_facts import build_facts
 
-    elif args.cmd == "evaluate":
-        from src.models.train_baselines import run_all_evaluations
+    build_facts()
 
-        methods = (
-            ("spatial_groupkfold", "random_kfold", "temporal_split")
-            if args.method == "all"
-            else (args.method,)
-        )
-        run_all_evaluations(
+
+def cmd_marts(_args: argparse.Namespace) -> None:
+    """Ghép đặc trưng cho tập huấn luyện và lưới suy luận."""
+    from src.pipeline.build_marts import build_marts
+
+    build_marts()
+
+
+def cmd_build(_args: argparse.Namespace) -> None:
+    """Chạy tuần tự bốn bước dựng bảng từ danh mục đến mart."""
+    from src.pipeline.build_dims import build_all_dims
+    from src.pipeline.build_facts import build_facts
+    from src.pipeline.build_marts import build_marts
+    from src.pipeline.build_staging import build_staging
+
+    build_all_dims()
+    build_staging()
+    build_facts()
+    build_marts()
+
+
+def cmd_evaluate(args: argparse.Namespace) -> None:
+    """Chọn phương pháp đánh giá và chuyển tham số sang mô hình."""
+    from src.models.train_baselines import run_all_evaluations
+
+    methods = ("spatial_groupkfold", "random_kfold", "temporal_split") if args.method == "all" else (args.method,)
+    run_all_evaluations(
+        n_splits=args.folds,
+        seed=args.seed,
+        valid_days_only=not args.all_days,
+        methods=methods,
+    )
+
+
+def cmd_evaluate_spatial(args: argparse.Namespace) -> None:
+    """Đánh giá trên ô giữ lại, theo bán kính vùng đệm đã chọn."""
+    from src.common.config import MART_STATION_TRAINING, OUTPUTS
+    from src.models.spatial_sensitivity import evaluate_spatial_sensitivity
+
+    output_dir = args.output_dir or OUTPUTS / "evaluation" / "spatial_sensitivity"
+    try:
+        metrics = evaluate_spatial_sensitivity(
+            train_path=args.train_path or MART_STATION_TRAINING,
+            output_dir=output_dir,
             n_splits=args.folds,
             seed=args.seed,
+            buffer_km=args.buffer_km,
             valid_days_only=not args.all_days,
-            methods=methods,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"{exc}", file=sys.stderr)
+        raise SystemExit(2) from None
+    print(f"{metrics['run_id']}: {output_dir / 'metrics.json'}")
+
+
+def cmd_research_report(args: argparse.Namespace) -> None:
+    """Dựng báo cáo từ các bảng nghiên cứu được chỉ định."""
+    from notebooks.research_report import build_report
+    from src.common.config import DATA, OUTPUTS
+
+    try:
+        report = build_report(
+            args.data_dir or DATA, args.output_dir or OUTPUTS / "research_report", buffer_km=args.buffer_km
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"{exc}", file=sys.stderr)
+        raise SystemExit(2) from None
+    print(report)
+
+
+def cmd_train_final(args: argparse.Namespace) -> None:
+    """Lưu hai model cuối và ước tính lưới khi có yêu cầu."""
+    from src.common.config import MART_GRID_DAILY, OUTPUTS
+    from src.models.train_baselines import estimate_full_grid, train_final_models
+
+    trained = train_final_models(
+        seed=args.seed,
+        valid_days_only=not args.all_days,
+        model_version=args.model_version,
+    )
+    if args.estimate_grid and MART_GRID_DAILY.exists():
+        out_grid = OUTPUTS / "predictions" / "pred_grid_daily_pm25.parquet"
+        out_grid.parent.mkdir(parents=True, exist_ok=True)
+        estimate_full_grid(
+            trained["baseline1"]["model"],
+            trained["baseline2"]["model"],
+            MART_GRID_DAILY,
+            out_grid,
         )
 
-    elif args.cmd == "evaluate-spatial":
-        from src.common.config import MART_STATION_TRAINING, OUTPUTS
-        from src.models.spatial_sensitivity import evaluate_spatial_sensitivity
 
-        output_dir = args.output_dir or OUTPUTS / "evaluation" / "spatial_sensitivity"
-        try:
-            metrics = evaluate_spatial_sensitivity(
-                train_path=args.train_path or MART_STATION_TRAINING,
-                output_dir=output_dir,
-                n_splits=args.folds,
-                seed=args.seed,
-                buffer_km=args.buffer_km,
-                valid_days_only=not args.all_days,
-            )
-        except (FileNotFoundError, ValueError) as exc:
-            p_spatial.exit(2, f"{exc}\n")
-        print(f"{metrics['run_id']}: {output_dir / 'metrics.json'}")
+def cmd_train(args: argparse.Namespace) -> None:
+    """Đánh giá rồi huấn luyện hai model phục vụ bản đồ hồi cứu."""
+    from src.models.train_baselines import train_and_evaluate
 
-    elif args.cmd == "research-report":
-        from notebooks.research_report import build_report
-        from src.common.config import DATA, OUTPUTS
+    train_and_evaluate(
+        n_splits=args.folds,
+        seed=args.seed,
+        valid_days_only=not args.all_days,
+        estimate_grid=args.estimate_grid,
+        model_version=args.model_version,
+    )
 
-        try:
-            report = build_report(args.data_dir or DATA, args.output_dir or OUTPUTS / "research_report",
-                                  buffer_km=args.buffer_km)
-        except (FileNotFoundError, ValueError) as exc:
-            p_report.exit(2, f"{exc}\n")
-        print(report)
 
-    elif args.cmd == "train-final":
-        from src.common.config import MART_GRID_DAILY, OUTPUTS
-        from src.models.train_baselines import estimate_full_grid, train_final_models
+def cmd_predict(args: argparse.Namespace) -> None:
+    """Suy luận theo model và khoảng ngày đã chọn, hỗ trợ resume."""
+    from src.models.inference import run_inference
 
-        trained = train_final_models(
-            seed=args.seed,
-            valid_days_only=not args.all_days,
-            model_version=args.model_version,
-        )
-        if args.estimate_grid and MART_GRID_DAILY.exists():
-            out_grid = OUTPUTS / "predictions" / "pred_grid_daily_pm25.parquet"
-            out_grid.parent.mkdir(parents=True, exist_ok=True)
-            estimate_full_grid(
-                trained["baseline1"]["model"],
-                trained["baseline2"]["model"],
-                MART_GRID_DAILY,
-                out_grid,
-            )
+    run_inference(
+        model=args.model,
+        start_date=args.start_date,
+        end_date=args.end_date,
+        output_dir=args.output_dir,
+        resume=not args.no_resume,
+        run_id=args.run_id,
+    )
 
-    elif args.cmd == "train":
-        from src.models.train_baselines import train_and_evaluate
 
-        train_and_evaluate(
-            n_splits=args.folds,
-            seed=args.seed,
-            valid_days_only=not args.all_days,
-            estimate_grid=args.estimate_grid,
-            model_version=args.model_version,
-        )
+def cmd_lint(args: argparse.Namespace) -> None:
+    """Chạy Ruff với phạm vi file được CI dùng."""
+    cmd = [
+        sys.executable,
+        "-m",
+        "ruff",
+        "check",
+        "src",
+        "tests",
+        "scripts",
+        "run.py",
+        "notebooks/make_sample_data.py",
+        "notebooks/eda_charts.py",
+        "notebooks/station_coverage.py",
+        "notebooks/plot_spatial_errors.py",
+        "notebooks/research_report.py",
+    ]
+    if args.fix:
+        cmd.append("--fix")
+    _exec(cmd)
 
-    elif args.cmd == "predict":
-        from src.models.inference import run_inference
 
-        run_inference(
-            model=args.model,
-            start_date=args.start_date,
-            end_date=args.end_date,
-            output_dir=args.output_dir,
-            resume=not args.no_resume,
-            run_id=args.run_id,
-        )
+def cmd_test(_args: argparse.Namespace) -> None:
+    """Chạy bộ test cấu hình trong pyproject.toml."""
+    _exec([sys.executable, "-m", "pytest", "-v"])
 
-    elif args.cmd == "lint":
-        cmd = [
-            py, "-m", "ruff", "check", "src", "tests", "scripts", "run.py",
-            "notebooks/make_sample_data.py", "notebooks/eda_charts.py",
-            "notebooks/station_coverage.py", "notebooks/plot_spatial_errors.py", "notebooks/research_report.py",
-        ]
-        if args.fix:
-            cmd.append("--fix")
-        _exec(cmd)
 
-    elif args.cmd == "test":
-        _exec([py, "-m", "pytest", "-v"])
+COMMANDS = {
+    "dims": cmd_dims,
+    "fetch-openaq": cmd_fetch_openaq,
+    "fetch-meteo": cmd_fetch_meteo,
+    "fetch-satellite": cmd_fetch_satellite,
+    "staging": cmd_staging,
+    "facts": cmd_facts,
+    "marts": cmd_marts,
+    "build": cmd_build,
+    "evaluate": cmd_evaluate,
+    "evaluate-spatial": cmd_evaluate_spatial,
+    "research-report": cmd_research_report,
+    "train-final": cmd_train_final,
+    "train": cmd_train,
+    "predict": cmd_predict,
+    "lint": cmd_lint,
+    "test": cmd_test,
+}
+
+
+def main() -> None:
+    """Phân tích tham số rồi gọi handler của lệnh đã chọn."""
+    args = build_parser().parse_args()
+    COMMANDS[args.cmd](args)
 
 
 if __name__ == "__main__":
